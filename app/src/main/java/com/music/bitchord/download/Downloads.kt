@@ -5,8 +5,16 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.SystemClock
 import com.music.bitchord.data.DebugLog as Log
 import androidx.core.content.ContextCompat
+import androidx.work.BackoffPolicy
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import com.music.bitchord.data.innertube.StreamResolver
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
@@ -39,6 +47,7 @@ import kotlinx.serialization.json.Json
 import java.io.OutputStream
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /** Where a track is between "not on this device" and "on it". */
 sealed interface DownloadState {
@@ -81,6 +90,9 @@ object Downloads {
     private const val TAG = "BitChord"
     private const val KEY_SAVED_METADATA = "downloaded_tracks_metadata"
     private const val KEY_SAVED_COLLECTIONS = "downloaded_collections"
+    private const val KEY_PENDING_JOBS = "pending_download_jobs_v1"
+    private const val RECOVERY_WORK = "download-recovery"
+    private const val RECOVERY_PERIODIC_WORK = "download-recovery-periodic"
 
     private lateinit var prefs: SharedPreferences
     private val json = Json { ignoreUnknownKeys = true }
@@ -137,6 +149,16 @@ object Downloads {
     /** Waiting, in the order asked for. Guarded by [lock]. */
     private val pending = LinkedHashMap<String, Song>()
 
+    /**
+     * The durable mirror of the queue: [pending] plus the tracks taken off it
+     * and still running. Persisted on every change (see [persistPendingLocked])
+     * and restored in [init], so a process death resumes the queue instead of
+     * silently dropping it. It holds metadata only — a restored track goes
+     * through the ordinary [run] path and lands in the encrypted store exactly
+     * as if the process had never died. Guarded by [lock].
+     */
+    private val pendingJobs = LinkedHashMap<String, PendingDownload>()
+
     private val lock = Any()
 
     /**
@@ -153,6 +175,7 @@ object Downloads {
     private val running = LinkedHashMap<String, Job?>()
 
     fun init(context: Context) {
+        appContext = context.applicationContext
         prefs = context.getSharedPreferences("bitchord_settings", Context.MODE_PRIVATE)
         _saved.value = runCatching {
             json.decodeFromString(serializer, prefs.getString(KEY_SAVED, null) ?: "{}")
@@ -163,6 +186,92 @@ object Downloads {
         _collections.value = runCatching {
             json.decodeFromString(collectionSerializer, prefs.getString(KEY_SAVED_COLLECTIONS, null) ?: "{}")
         }.getOrDefault(emptyMap())
+
+        val restored = DownloadJobCodec.decode(prefs.getString(KEY_PENDING_JOBS, null))
+        if (restored.isNotEmpty()) {
+            synchronized(lock) {
+                pendingJobs.clear()
+                pending.clear()
+                restored.forEach { job ->
+                    pendingJobs[job.videoId] = job
+                    pending[job.videoId] = job.toSong()
+                }
+            }
+            _active.update { active -> active + restored.associate { it.videoId to DownloadState.Queued } }
+            restored.forEach { DownloadSession.queued(it.toSong(), it.from) }
+            scheduleRecovery(context.applicationContext)
+            Log.d(TAG, "restored ${restored.size} pending download job(s)")
+        }
+    }
+
+    internal fun hasPersistedJobs(): Boolean = synchronized(lock) { pendingJobs.isNotEmpty() }
+
+    /** Set by [DownloadService] for its lifetime. */
+    @Volatile
+    internal var serviceAlive = false
+
+    /** When this process last asked for the service; 0 when that ask failed. */
+    @Volatile
+    private var serviceStartRequestedAtMs = 0L
+
+    /**
+     * Whether this process is already draining the queue, or has just asked to.
+     *
+     * The recovery worker exists for a queue that outlived its process. Every
+     * enqueue also schedules it (so a death right after a tap is recoverable),
+     * and without this it would promote itself with its own notification and
+     * start the service a second time on every ordinary download.
+     */
+    internal fun serviceDrainingHere(now: Long = SystemClock.elapsedRealtime()): Boolean =
+        shouldSkipRecovery(serviceAlive, serviceStartRequestedAtMs, now)
+
+    /** The service is going away: nothing in this process drains the queue now. */
+    internal fun onServiceGone() {
+        serviceAlive = false
+        serviceStartRequestedAtMs = 0L
+    }
+
+    private var appContext: Context? = null
+
+    private fun persistPendingLocked() {
+        if (!::prefs.isInitialized) return
+        prefs.edit()
+            .putString(KEY_PENDING_JOBS, DownloadJobCodec.encode(pendingJobs.values))
+            .commit()
+        // Nothing left to recover: stop the 15-minute safety net, or it would
+        // wake the app for the rest of the install after the first download.
+        if (pendingJobs.isEmpty()) {
+            appContext?.let { context ->
+                runCatching { WorkManager.getInstance(context).cancelUniqueWork(RECOVERY_PERIODIC_WORK) }
+            }
+        }
+    }
+
+    private fun scheduleRecovery(context: Context) {
+        runCatching {
+            val work = WorkManager.getInstance(context)
+            work.enqueueUniqueWork(
+                RECOVERY_WORK,
+                // REPLACE resets a stale backoff left by a previous process.
+                // KEEP would let a background start that Android refused keep
+                // the work delayed after the app is visible and able to start
+                // the download service again.
+                ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<DownloadRecoveryWorker>()
+                    // Recovery starts a foreground service. Expedited work is
+                    // allowed to do that on Android 12+; ordinary background
+                    // work is not. If the expedited quota is exhausted, the
+                    // OS falls back rather than dropping the job.
+                    .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                    .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS)
+                    .build(),
+            )
+            work.enqueueUniquePeriodicWork(
+                RECOVERY_PERIODIC_WORK,
+                ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<DownloadRecoveryWorker>(15, TimeUnit.MINUTES).build(),
+            )
+        }.onFailure { Log.w(TAG, "could not schedule download recovery: ${it.message}") }
     }
 
     // ---- Asking -------------------------------------------------------------
@@ -204,19 +313,34 @@ object Downloads {
         synchronized(lock) {
             if (id in pending || id in running) return
             pending[id] = song
+            // Persist before scheduling. A process death between these two
+            // operations leaves recoverable work, never an invisible queued row.
+            pendingJobs[id] = PendingDownload.from(song, from)
+            persistPendingLocked()
         }
         _active.update { it + (id to DownloadState.Queued) }
         DownloadSession.queued(song, from)
 
         val app = context.applicationContext
+        // Marked before the recovery work is enqueued, so the worker it starts
+        // sees this process already starting the service (see
+        // [serviceDrainingHere]) instead of racing onCreate with a second,
+        // "Resuming downloads" foreground notification on every tap.
+        serviceStartRequestedAtMs = SystemClock.elapsedRealtime()
+        scheduleRecovery(app)
         runCatching {
             ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java))
         }.onFailure {
             // Refused only when the app has no window and no exemption, which
             // means the queue has nothing to drain it and would sit there
             // looking accepted forever.
+            serviceStartRequestedAtMs = 0L
             Log.w(TAG, "could not start the download service: ${it.message}")
-            synchronized(lock) { pending.remove(id) }
+            synchronized(lock) {
+                pending.remove(id)
+                pendingJobs.remove(id)
+                persistPendingLocked()
+            }
             fail(id, "Downloads can't start right now")
         }
     }
@@ -980,8 +1104,46 @@ object Downloads {
      * void, and leaving one behind would have [enqueue] refuse that track
      * forever as already in flight.
      */
-    internal fun onStopped() {
-        synchronized(lock) { running.clear() }
+    /**
+     * The service is gone, so nothing is running any more.
+     *
+     * Distinct from [onIdle], which is one worker reporting one finished track.
+     * This is the whole drain going away at once — every claim in [running] is
+     * void, and leaving one behind would have [enqueue] refuse that track
+     * forever as already in flight.
+     *
+     * A track with a durable job is put back in the queue rather than declared
+     * failed: a service can be destroyed by the system while the process stays
+     * alive, and until the platform takes the process too the next start must
+     * be able to drain that work. Its row stays queued and recovery is
+     * scheduled; discarding the journal here would make a normal shutdown
+     * indistinguishable from a completed download. Work without a durable job
+     * (see [downloadNow]) has nowhere to be restored from and is reported as
+     * interrupted as before.
+     */
+    internal fun onStopped(context: Context) {
+        val (recoverable, abandoned) = synchronized(lock) {
+            val ids = LinkedHashSet(pending.keys)
+            ids += running.keys
+            pending.clear()
+            running.clear()
+            // Restore the queue in the journal's order. pendingJobs is a
+            // LinkedHashMap and survives both this call and process death, so
+            // the restarted drain picks up where this one stopped rather than
+            // in whatever order the old workers happened to be holding.
+            val durable = recoverableDownloads(ids, pendingJobs)
+            durable.forEach { job -> pending[job.videoId] = job.toSong() }
+            durable to (ids - durable.map { it.videoId }.toSet())
+        }
+        if (recoverable.isNotEmpty()) {
+            recoverable.forEach { job ->
+                _active.update { it + (job.videoId to DownloadState.Queued) }
+                DownloadSession.queued(job.toSong(), job.from)
+            }
+            scheduleRecovery(context.applicationContext)
+            Log.d(TAG, "kept ${recoverable.size} interrupted download(s) for recovery")
+        }
+        abandoned.forEach { fail(it, "Download stopped — tap to retry") }
     }
 
     /**
@@ -1280,6 +1442,7 @@ object Downloads {
      *   a mid-download refusal and has to ask for the same rung it started on.
      */
     private suspend fun routeFor(context: Context, track: Song, quality: DownloadQuality): Route {
+        DownloadTestRoute.routeFor(context, track)?.let { return it }
         val row = SourceRegistry.parseTrackKey(track.videoId)
         row?.let { (configId, trackId) ->
             fromRow(track, configId, trackId, quality)?.let { kept ->
@@ -1533,10 +1696,18 @@ object Downloads {
 
     /** Back to "not downloaded" — used for success, where [saved] takes over, and for cancellation. */
     private fun clear(videoId: String) {
+        synchronized(lock) {
+            pendingJobs.remove(videoId)
+            persistPendingLocked()
+        }
         _active.update { it - videoId }
     }
 
     private fun fail(videoId: String, reason: String) {
+        synchronized(lock) {
+            pendingJobs.remove(videoId)
+            persistPendingLocked()
+        }
         _active.update { it + (videoId to DownloadState.Failed(reason)) }
         DownloadSession.failed(videoId, reason)
     }
@@ -1761,3 +1932,14 @@ data class DownloadedCollection(
     val playlist: Boolean,
     val songs: List<Song>,
 )
+
+internal const val SERVICE_START_GRACE_MS = 15_000L
+
+/**
+ * Whether a recovery run should stand down: the service is alive in this
+ * process, or this process asked for it within [SERVICE_START_GRACE_MS] (its
+ * onCreate may simply not have run yet). A failed ask clears the timestamp,
+ * so a refused start never suppresses recovery.
+ */
+internal fun shouldSkipRecovery(serviceAlive: Boolean, requestedAtMs: Long, nowMs: Long): Boolean =
+    serviceAlive || (requestedAtMs > 0L && nowMs - requestedAtMs in 0 until SERVICE_START_GRACE_MS)
