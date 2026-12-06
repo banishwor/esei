@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.model.Song
+import android.os.StatFs
 import java.io.File
 import java.io.OutputStream
 import java.util.Locale
@@ -201,6 +202,7 @@ object DownloadStore {
      *   that it might not finish.
      */
     fun begin(context: Context, name: String, mimeType: String): Pending {
+        requireFreeSpace(StatFs(freeSpacePath(context)).availableBytes, MIN_FREE_BYTES)
         val target = privateFile(context, name)
         val folder = target.parentFile ?: error("No download folder")
         if (!folder.exists() && !folder.mkdirs()) error("Could not create ${folder.path}")
@@ -211,4 +213,141 @@ object DownloadStore {
 
     private fun privateFile(context: Context, name: String) =
         EncryptedStore.fileFor(context, name)
+
+    /** Free space required before starting a new download. */
+    private const val MIN_FREE_BYTES = 64L * 1024 * 1024
+
+    class InsufficientSpaceException(message: String) : IllegalStateException(message)
+
+    /** Distinct from a network failure: a full device must say so. */
+    internal fun requireFreeSpace(availableBytes: Long, minimumBytes: Long) {
+        if (availableBytes < minimumBytes) {
+            throw InsufficientSpaceException(
+                "Not enough free storage — ${minimumBytes / (1024 * 1024)} MB is required before downloading",
+            )
+        }
+    }
+
+    /**
+     * Extra room a transfer must leave beside the bytes it still has to write.
+     *
+     * Tagging rewrites the finished file with the cover and lyrics embedded, so
+     * the last thing a download does needs somewhere to put a second copy of
+     * itself. Eight megabytes covers a full-size cover and a long lyric sheet;
+     * anything larger would start refusing downloads that would in fact have
+     * finished.
+     */
+    internal const val TRANSFER_HEADROOM_BYTES = 8L * 1024 * 1024
+
+    /**
+     * Whether a transfer with [remainingBytes] still to write fits in
+     * [availableBytes].
+     *
+     * A null or negative remainder means the length is not known — a chunked
+     * response, or a manifest being fetched segment by segment — and only the
+     * headroom is required. That is deliberately the conservative choice in the
+     * other direction: refusing a download because of a guess is worse than
+     * letting it run and failing at ENOSPC, which [Downloads] now reports as a
+     * storage fault rather than a network one.
+     */
+    internal fun transferFits(availableBytes: Long, remainingBytes: Long?): Boolean {
+        val remaining = (remainingBytes ?: 0L).coerceAtLeast(0L)
+        return availableBytes >= remaining + TRANSFER_HEADROOM_BYTES
+    }
+
+    /** Free space on the volume downloads are written to — always the private dir in Esei. */
+    fun availableBytes(context: Context): Long = StatFs(freeSpacePath(context)).availableBytes
+
+    /**
+     * Fail a transfer that cannot finish, before it writes the bytes it would
+     * have to throw away.
+     *
+     * The check at [begin] is a snapshot taken before the first byte; a queue of
+     * four lossless albums can fill the device long before the last one starts.
+     * This is the same question asked again mid-flight, which is the only way a
+     * download that is *already* doomed stops early enough to say why.
+     */
+    fun requireTransferSpace(context: Context, remainingBytes: Long?) {
+        val available = availableBytes(context)
+        if (transferFits(available, remainingBytes)) return
+        val needed = ((remainingBytes ?: 0L).coerceAtLeast(0L) + TRANSFER_HEADROOM_BYTES) / (1024 * 1024)
+        throw InsufficientSpaceException(
+            "Not enough free storage to finish this download — $needed MB still to write",
+        )
+    }
+
+    private fun packageRoot(context: Context): File = File(context.filesDir, "offline-hls")
+
+    /**
+     * A package directory younger than this is assumed to be a download that is
+     * still running.
+     *
+     * The only way a package directory exists without a record pointing at it is
+     * that its download has not finished yet — [Downloads.remember] is what
+     * writes the record, and it runs after the bytes. A day is far longer than
+     * any download takes and far shorter than a user would notice storage
+     * disappearing, so it separates "in flight" from "abandoned" without asking
+     * anything that can rage.
+     */
+    internal const val ORPHAN_MIN_AGE_MS = 24L * 60 * 60 * 1000L
+
+    /**
+     * Package directories that no record points at and that are too old to be a
+     * download in progress.
+     *
+     * Both conditions are necessary. Referenced-only would never delete anything,
+     * which is the state this finding describes; age-only would delete the
+     * package a download is currently filling. Takes the directory listing and
+     * the clock rather than reading them so the rule can be tested on a folder
+     * it built itself.
+     */
+    internal fun orphanedPackages(
+        root: File,
+        referenced: Set<String>,
+        nowMillis: Long,
+        minAgeMillis: Long = ORPHAN_MIN_AGE_MS,
+    ): List<File> {
+        val entries = root.listFiles() ?: return emptyList()
+        return entries.filter { entry ->
+            entry.isDirectory &&
+                entry.name !in referenced &&
+                nowMillis - entry.lastModified() >= minAgeMillis
+        }
+    }
+
+    /**
+     * Delete [packages] and everything inside them.
+     *
+     * Separate from the sweep so the rule and the deleting can be tested without
+     * a `Context`, and so nothing here needs a logger: this is called with
+     * directories a test built itself.
+     *
+     * @return how many directories were removed.
+     */
+    internal fun removePackages(packages: List<File>): Int =
+        packages.count { it.deleteRecursively() }
+
+    /**
+     * Remove the packages [orphanedPackages] names, and everything inside them.
+     *
+     * Covers the sidecars as well as the audio: a package holds `playlist.m3u8`,
+     * its segments, `lyrics.lrc` and `cover.jpg`, so reclaiming the directory is
+     * what reclaims the artwork too — including the covers that belong to a
+     * package whose record was lost.
+     *
+     * @return how many directories were removed.
+     */
+    fun reclaimOrphanedPackages(
+        context: Context,
+        referenced: Set<String>,
+        nowMillis: Long = System.currentTimeMillis(),
+        minAgeMillis: Long = ORPHAN_MIN_AGE_MS,
+    ): Int {
+        val orphans = orphanedPackages(packageRoot(context), referenced, nowMillis, minAgeMillis)
+        val removed = removePackages(orphans)
+        if (removed > 0) Log.d(TAG, "reclaimed $removed orphaned offline packages")
+        return removed
+    }
+
+    private fun freeSpacePath(context: Context): String = context.filesDir.path
 }
