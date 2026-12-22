@@ -474,6 +474,108 @@ enum class SearchFilter(
     LIBRARY("Library", "agIYBA==", requiresAuth = true);
 }
 
+/**
+ * The All tab's one ranked track list: catalogue songs and video uploads
+ * together, always.
+ *
+ * Music that lives outside the YouTube Music catalogue — a Manipuri song
+ * uploaded as an ordinary YouTube video, say — exists only in the Videos
+ * answer, so an All page built from the mixed response alone hides exactly
+ * the songs a listener came for. The two answers are therefore asked for
+ * together and merged here.
+ *
+ * Ranking is reciprocal-rank interleaving: each list keeps its own order,
+ * and rows alternate by rank (best song, best video, second song, second
+ * video…), the catalogue row winning a tie. Neither list can bury the
+ * other, and the head of each — where the answer almost always is — stays
+ * at the head of the merged list.
+ *
+ * Duplicates are dropped three ways: the same upload twice (one videoId),
+ * a video row for a recording the catalogue rows already carry (same core
+ * title and artist, near-identical length where both state one — the
+ * catalogue row wins), and a browse row repeated. The promoted top result
+ * leads, and nothing already in it is repeated below.
+ */
+fun mergeAllSearchResults(
+    all: List<SearchResult>,
+    videos: List<SearchResult>,
+): List<SearchResult> {
+    val top = all.filterIsInstance<SearchResult.TopTrack>()
+    val seenIds = top.mapTo(HashSet()) { it.song.videoId }
+    val catalogue = all.filterIsInstance<SearchResult.Track>()
+        .map { it.song }
+        .filter { !it.isVideo && seenIds.add(it.videoId) }
+    val catalogueKeys = (top.map { it.song } + catalogue).map { it.recordingKey() }
+    val videoRows = (videos.filterIsInstance<SearchResult.Track>().map { it.song } +
+        all.filterIsInstance<SearchResult.Track>().map { it.song }.filter { it.isVideo })
+        .filter { song ->
+            song.isVideo && seenIds.add(song.videoId) &&
+                catalogueKeys.none { it.matchesVideoOf(song) }
+        }
+    val mergedTracks = buildList {
+        var songIndex = 0
+        var videoIndex = 0
+        while (songIndex < catalogue.size || videoIndex < videoRows.size) {
+            // Reciprocal rank with the catalogue row winning ties is plain
+            // alternation by rank; spelling it as scores keeps the rule
+            // readable and lets the weights be tuned in one place.
+            val songScore = if (songIndex < catalogue.size) 1.0 / (songIndex + 1) else -1.0
+            val videoScore = if (videoIndex < videoRows.size) 1.0 / (videoIndex + 1) else -1.0
+            if (songScore >= videoScore) {
+                add(SearchResult.Track(catalogue[songIndex++]))
+            } else {
+                add(SearchResult.Track(videoRows[videoIndex++]))
+            }
+        }
+    }
+    val browse = all.filterIsInstance<SearchResult.Browse>()
+        .distinctBy { it.item.browseId }
+    return top + mergedTracks + browse
+}
+
+/** What a catalogue row and its music video share, for [mergeAllSearchResults]. */
+private data class RecordingKey(val title: String, val artist: String, val seconds: Int?)
+
+private fun Song.recordingKey() = RecordingKey(
+    title = coreTitle(title),
+    artist = normalizeCredit(artist),
+    seconds = durationSeconds(durationText),
+)
+
+private fun RecordingKey.matchesVideoOf(video: Song): Boolean {
+    if (title.isEmpty() || title != coreTitle(video.title)) return false
+    val videoArtist = normalizeCredit(video.artist)
+    if (artist.isEmpty() || videoArtist.isEmpty()) return false
+    if (artist != videoArtist && artist !in videoArtist && videoArtist !in artist) return false
+    val videoSeconds = durationSeconds(video.durationText)
+    // A music video's intro or outro drifts a few seconds from the track;
+    // a live cut or a remix drifts far more, and is a different row to keep.
+    return seconds == null || videoSeconds == null || kotlin.math.abs(seconds - videoSeconds) <= 10
+}
+
+/** A title with its upload dressing removed: "(Official Video)", "[MV]", " - Lyrics"… */
+private fun coreTitle(title: String): String {
+    var core = title.lowercase()
+    core = core.replace(Regex("""[\(\[][^\)\]]*[\)\]]"""), " ")
+    core = core.replace(
+        Regex("""\b(official|music|video|mv|audio|lyrics?|lyrical|hd|4k|full|song)\b"""),
+        " ",
+    )
+    return core.replace(Regex("""[^a-z0-9]+"""), " ").trim()
+}
+
+private fun normalizeCredit(credit: String): String =
+    credit.lowercase()
+        .replace(Regex("""\b(official|vevo|topic|records?|music|production|house)\b"""), " ")
+        .replace(Regex("""[^a-z0-9]+"""), " ")
+        .trim()
+
+private fun durationSeconds(text: String?): Int? {
+    val parts = text?.trim()?.split(":")?.map { it.toIntOrNull() ?: return null } ?: return null
+    if (parts.isEmpty() || parts.size > 3) return null
+    return parts.fold(0) { total, part -> total * 60 + part }
+}
+
 /** A card in a home-feed carousel: either a track (videoId) or an album/playlist (browseId). */
 data class ShelfItem(
     val title: String,

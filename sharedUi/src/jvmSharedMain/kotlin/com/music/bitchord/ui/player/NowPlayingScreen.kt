@@ -918,6 +918,13 @@ fun NowPlayingScreen(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleAutoplay: () -> Unit,
+    /**
+     * The Audio|Video switch over the artwork: true asks for Video, false
+     * for Audio. The host persists the one global choice and swaps the
+     * playing version where that is what the choice means for this track,
+     * keeping the playhead.
+     */
+    onSetAudioVideoMode: (Boolean) -> Unit = {},
     onJumpTo: (Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
     onMoveInQueue: (Int, Int) -> Unit,
@@ -1059,7 +1066,14 @@ fun NowPlayingScreen(
     val mixing by PlayerSettings.smartMixInProgress.collectAsStateWithLifecycle()
     // A music video plays its own picture where the sleeve is — see
     // [MusicVideoSurface] — and takes the place of any animated cover.
+    // Collected so flipping the Audio|Video switch re-asks the picture
+    // question in the same frame: Audio puts the artwork back at once.
+    val preferMusicOnly by PlayerSettings.preferMusicOnly.collectAsStateWithLifecycle()
     val videoMode = showsMusicVideo(song)
+    // The switch belongs on streamed tracks (and downloads, whose picture
+    // the mode also governs); a device file has no video version to ask for.
+    val showAudioVideoToggle = PlayerPlatform.host.musicVideoSupported &&
+        !song.isPodcast && (song.localUri == null || song.downloadFormat != null)
     // Square video thumbnails: the picture takes the sleeve's own slot, cropped
     // to it, in place of the full-width box at the video's shape.
     val squareVideo = videoMode && VideoThumbnails.square
@@ -2346,6 +2360,8 @@ fun NowPlayingScreen(
                     onRenderedChanged = { videoRendered = it },
                     onExitFullscreen = exitFullscreen,
                     onOpenQuality = { showVideoQuality = true },
+                    audioSelected = preferMusicOnly,
+                    onSetAudioVideoMode = onSetAudioVideoMode,
                     scrubber = {
                         PlayerScrubber(
                             shown = shown,
@@ -2573,6 +2589,16 @@ fun NowPlayingScreen(
                                         }
                                     }
                                 }
+                            }
+                            if (showAudioVideoToggle && !panelOpen) {
+                                AudioVideoToggle(
+                                    audioSelected = preferMusicOnly,
+                                    onSelect = onSetAudioVideoMode,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(VERSION_PILL_ART_INSET)
+                                        .graphicsLayer { alpha = dockFade() },
+                                )
                             }
                             // The stats belong to the player, not to the sleeve, so
                             // they leave it along with the rest of the player.
@@ -4099,6 +4125,21 @@ fun NowPlayingScreen(
                             // Measured stats stay on the sleeve's bottom centre. They
                             // fade away with Spotify's lower control deck rather than
                             // following the compact credits to the bottom edge.
+                            if (showAudioVideoToggle && !videoMode) {
+                                WhileShown({ !collapsePastHalf }) {
+                                    AudioVideoToggle(
+                                        audioSelected = preferMusicOnly,
+                                        onSelect = onSetAudioVideoMode,
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(VERSION_PILL_ART_INSET)
+                                            .graphicsLayer {
+                                                alpha = ((1f - p() * 2f) * spotifyChromeAlpha)
+                                                    .coerceIn(0f, 1f)
+                                            },
+                                    )
+                                }
+                            }
                             WhileShown({ !collapsePastHalf }) {
                                 SleeveNerdStats(
                                     song = song,
@@ -4187,6 +4228,15 @@ fun NowPlayingScreen(
                                             .align(Alignment.TopEnd)
                                             .padding(8.dp),
                                     )
+                                    if (showAudioVideoToggle) {
+                                        AudioVideoToggle(
+                                            audioSelected = preferMusicOnly,
+                                            onSelect = onSetAudioVideoMode,
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(8.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

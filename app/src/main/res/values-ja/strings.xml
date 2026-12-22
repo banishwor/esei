@@ -1766,4 +1766,8 @@
 <string name="lyrics_share_spotify_canvas" translatable="false">Spotify</string>
 <string name="spotify_import_language_preference" translatable="false">Language preference</string>
 <string name="spotify_import_language_hint" translatable="false">e.g. Punjabi, Marathi, Korean…</string>
+    <string name="audio_mode">Audio</string>
+    <string name="video_mode">Video</string>
+    <string name="playback_mode">Audio or video</string>
+    <string name="playback_mode_subtitle">Audio plays the track without loading any video. Video shows the music video picture. The choice is remembered and can be changed in the player.</string>
 </resources>

@@ -112,6 +112,7 @@ class AndroidPlayerHost(context: Context) : PlayerHost {
         override val automixCooling get() = AppSettings.automixCooling
         override val smartFadeEnabled get() = AppSettings.smartFadeEnabled
         override val autoMixArtwork get() = AppSettings.autoMixArtwork
+        override val preferMusicOnly get() = AppSettings.preferMusicOnly
         override val smartMixInProgress get() = AppSettings.smartMixInProgress
         override val smartMixBlend get() = AppSettings.smartMixBlend
         override val smartMixView get() = AppSettings.smartMixView

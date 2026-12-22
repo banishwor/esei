@@ -335,6 +335,12 @@ interface PlayerSettingsSource {
     val automixCooling: StateFlow<Boolean>
     val smartFadeEnabled: StateFlow<Boolean>
     val autoMixArtwork: StateFlow<AutoMixArtworkPreferences> get() = defaultAutoMixArtwork
+    /**
+     * The Audio|Video switch: true is Audio (music-only, no video stream is
+     * fetched), false is Video. Defaults to Audio where a host has no such
+     * setting of its own.
+     */
+    val preferMusicOnly: StateFlow<Boolean> get() = defaultPreferMusicOnly
     /** True only while an analysed Automix transition is audibly mixing two tracks. */
     val smartMixInProgress: StateFlow<Boolean>
     /** The Automix blend in flight, for the scrubber's beat glow; null between blends. */
@@ -374,6 +380,7 @@ internal val PlayerSettings: PlayerSettingsSource
     get() = PlayerPlatform.host.settings
 
 private val defaultAutoMixArtwork: StateFlow<AutoMixArtworkPreferences> = MutableStateFlow(AutoMixArtworkPreferences())
+private val defaultPreferMusicOnly: StateFlow<Boolean> = MutableStateFlow(true)
 
 /** The lyric offset sheet's range, in milliseconds either way. */
 const val MIN_LYRICS_OFFSET_MS = -5_000

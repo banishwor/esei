@@ -1127,19 +1127,21 @@ fun SettingsScreen(
                     onClick = { AppSettings.setHomeSpeedDial(!homeSpeedDial) },
                 )
             }
-            val replaceVideosTitle = stringResource(R.string.prefer_music_only)
-            row(replaceVideosTitle, "video", "audio", "music video", "convert", "song", "replace", "track") {
+            val playbackModeTitle = stringResource(R.string.playback_mode)
+            row(playbackModeTitle, "video", "audio", "music video", "convert", "song", "replace", "track") {
                 SettingsRow(
                     icon = SfIcons.Video,
-                    title = replaceVideosTitle,
-                    subtitle = stringResource(R.string.prefer_music_only_subtitle),
-                    trailing = {
-                        IosSwitch(
-                            checked = preferMusicOnly,
-                            onCheckedChange = AppSettings::setPreferMusicOnly,
-                        )
-                    },
-                    onClick = { AppSettings.setPreferMusicOnly(!preferMusicOnly) },
+                    title = playbackModeTitle,
+                    subtitle = stringResource(R.string.playback_mode_subtitle),
+                )
+                SegmentedControl(
+                    options = listOf(
+                        stringResource(R.string.audio_mode),
+                        stringResource(R.string.video_mode),
+                    ),
+                    selectedIndex = if (preferMusicOnly) 0 else 1,
+                    onSelect = { AppSettings.setPreferMusicOnly(it == 0) },
+                    modifier = Modifier.padding(start = TEXT_INSET, end = ROW_INSET, bottom = 14.dp),
                 )
             }
             val hideRecentsTitle = stringResource(R.string.hide_recents)

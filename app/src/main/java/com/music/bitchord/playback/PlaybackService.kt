@@ -1230,6 +1230,19 @@ class PlaybackService : MediaLibraryService() {
     private var lastPublishedSubtitle: String? = null
     private var lyricsTickerJob: Job? = null
 
+    // The stall watchdog's bookkeeping — see [StallWatchdog] and
+    // [startStallWatchdog]. All of it is read and written on the main
+    // thread: the watchdog loop, the recovery rounds it defers to, and the
+    // sleep timer's pause.
+    private var stallWatchdogJob: Job? = null
+    private var watchdogMediaId: String? = null
+    private var watchdogLastPositionMs: Long = 0L
+    private var watchdogLastProgressAtMs: Long = 0L
+    private var watchdogAttempts: Int = 0
+    private var watchdogProgressSinceAttemptMs: Long = 0L
+    private var recoveryRoundsInFlight: Int = 0
+    private var sleepTimerFiredPause: Boolean = false
+
     /**
      * Everything the service books against the player it is currently on.
      *
@@ -1354,7 +1367,10 @@ class PlaybackService : MediaLibraryService() {
             // speaker — an internal path, since the session player's door
             // already sends a listener's play to the receiver. The phone goes
             // quiet again and the receiver is asked instead.
-            if (playWhenReady) player?.let(speakers::onLocalStartedPlaying)
+            if (playWhenReady) {
+                sleepTimerFiredPause = false
+                player?.let(speakers::onLocalStartedPlaying)
+            }
             publishWidgetState(playing = playWhenReady)
             // The only place the *reason* can be read. A party has to tell a
             // pause the listener asked for from one another app imposed, and
@@ -2263,6 +2279,7 @@ class PlaybackService : MediaLibraryService() {
         observeScrobbling()
         observeDiscord()
         watchSleepTimer()
+        startStallWatchdog()
         val restored = if (PartyPersonalQueueStash.hasStash()) {
             val stashed = PartyPersonalQueueStash.load()
             PartyPersonalQueueStash.clear()
@@ -4667,11 +4684,18 @@ class PlaybackService : MediaLibraryService() {
         .setLoadControl(farBufferingLoadControl())
         .setAudioAttributes(AUDIO_ATTRIBUTES, /* handleAudioFocus = */ ownsSession)
         .setHandleAudioBecomingNoisy(ownsSession)
-        // Keeps the CPU awake while this player is playing. Normal output gets
-        // that from Android's audio server, but direct USB and AAudio exclusive
-        // feed the DAC from this process, and without it a screen-off phone
-        // suspends mid-track and the stream underruns.
-        .setWakeMode(C.WAKE_MODE_LOCAL)
+        // Keeps the CPU awake while this player is playing, and holds a
+        // Wi-Fi lock with it. Normal output gets CPU wakefulness from
+        // Android's audio server, but direct USB and AAudio exclusive feed
+        // the DAC from this process, and without it a screen-off phone
+        // suspends mid-track and the stream underruns. The Wi-Fi half is
+        // for the stream itself: with only the CPU lock, a screen-off
+        // phone could let Wi-Fi sleep under a playing track, and playback
+        // went silent until the network path happened to wake again.
+        // Media3 holds both locks only while playing or buffering with
+        // playWhenReady, and releases them on pause and at the end; the
+        // WAKE_LOCK permission in the manifest covers the pair.
+        .setWakeMode(C.WAKE_MODE_NETWORK)
         // Back restarts the track once you're this far into it; only a
         // press before that steps to the previous one.
         .setMaxSeekToPreviousPositionMs(BACK_RESTARTS_AFTER_MS)
@@ -5351,40 +5375,47 @@ class PlaybackService : MediaLibraryService() {
         // Read now, not after the delay: it describes the failure, and the
         // connection may be back by then.
         val networkFault = isNetworkFault(error)
+        // Counted so the stall watchdog can defer to a recovery round
+        // already running instead of re-arming underneath it.
+        recoveryRoundsInFlight++
         scope.launch(TrackLog.about(mediaId)) {
-            // Long enough for the released source to let go of the cache keys
-            // about to be removed, short enough to read as a stutter.
-            delay(RECOVERY_DELAY_MS)
-            uri?.let { withContext(Dispatchers.IO) { AudioCache.discard(it, keepComplete = networkFault) } }
-            // The bytes go even when nothing is going to be prepared after
-            // them. A half-filled entry whose owner has just been forgotten is
-            // the seam this file's [StreamChoice] note is about: the next play
-            // resolves freely, lands on a different source, and streams it into
-            // the middle of the last one. Releasing the choice without dropping
-            // the bytes would trade one stuck track for a corrupt one.
-            if (givingUp) {
-                // A track nobody can play must not leave the player parked in
-                // IDLE on it. Nothing else in this service calls prepare() again,
-                // so before this the queue simply stopped: the notification kept
-                // showing the song, the play button kept doing nothing, and from
-                // the outside that is indistinguishable from a hung app — which
-                // is what the report describes and what "it was stuck on my
-                // phone too" means. Moving on is the only honest answer.
-                skipReason(verdict, error, neverStarted, attempts)?.let { reason ->
-                    withContext(Dispatchers.Main) { skipPastUnplayable(mediaId, reason) }
+            try {
+                // Long enough for the released source to let go of the cache keys
+                // about to be removed, short enough to read as a stutter.
+                delay(RECOVERY_DELAY_MS)
+                uri?.let { withContext(Dispatchers.IO) { AudioCache.discard(it, keepComplete = networkFault) } }
+                // The bytes go even when nothing is going to be prepared after
+                // them. A half-filled entry whose owner has just been forgotten is
+                // the seam this file's [StreamChoice] note is about: the next play
+                // resolves freely, lands on a different source, and streams it into
+                // the middle of the last one. Releasing the choice without dropping
+                // the bytes would trade one stuck track for a corrupt one.
+                if (givingUp) {
+                    // A track nobody can play must not leave the player parked in
+                    // IDLE on it. Nothing else in this service calls prepare() again,
+                    // so before this the queue simply stopped: the notification kept
+                    // showing the song, the play button kept doing nothing, and from
+                    // the outside that is indistinguishable from a hung app — which
+                    // is what the report describes and what "it was stuck on my
+                    // phone too" means. Moving on is the only honest answer.
+                    skipReason(verdict, error, neverStarted, attempts)?.let { reason ->
+                        withContext(Dispatchers.Main) { skipPastUnplayable(mediaId, reason) }
+                    }
+                    return@launch
                 }
-                return@launch
-            }
-            withContext(Dispatchers.Main) {
-                val player = this@PlaybackService.player ?: return@withContext
-                if (player.currentMediaItem?.mediaId != mediaId) return@withContext
-                TrackLog.d("BitChord", "retrying $mediaId from ${position}ms")
-                // Claimed before the seek, so the transition it may fire is
-                // recognised as this retry rather than read as a fresh start and
-                // handed a fresh attempt budget.
-                retryingMediaId = mediaId
-                player.seekTo(player.currentMediaItemIndex, position)
-                player.prepare()
+                withContext(Dispatchers.Main) {
+                    val player = this@PlaybackService.player ?: return@withContext
+                    if (player.currentMediaItem?.mediaId != mediaId) return@withContext
+                    TrackLog.d("BitChord", "retrying $mediaId from ${position}ms")
+                    // Claimed before the seek, so the transition it may fire is
+                    // recognised as this retry rather than read as a fresh start and
+                    // handed a fresh attempt budget.
+                    retryingMediaId = mediaId
+                    player.seekTo(player.currentMediaItemIndex, position)
+                    player.prepare()
+                }
+            } finally {
+                recoveryRoundsInFlight = (recoveryRoundsInFlight - 1).coerceAtLeast(0)
             }
         }
     }
@@ -8068,7 +8099,102 @@ class PlaybackService : MediaLibraryService() {
      * destination is actually sounding: the phone, Cast, or the watch.
      */
     private fun pauseActiveForSleep() {
+        // Remembered for the stall watchdog: a sleep pause is not a stall,
+        // however long the playhead then sits still. Cleared when playback
+        // is asked for again.
+        sleepTimerFiredPause = true
         sleepPauseTarget(mediaSession?.player, player)?.pause()
+    }
+
+    /**
+     * The stall watchdog: streamed playback that should be sounding, is
+     * buffering or parked idle, and whose playhead has not moved for
+     * [StallWatchdog.STALL_THRESHOLD_MS] is re-armed — same track, same
+     * position, stream choice forgotten so prepare() re-resolves — with
+     * bounded backoff and a per-track cap. See [StallWatchdog] for the
+     * decision and its gates; this loop only samples and acts.
+     *
+     * It exists because the recovery stack alone can leave a mid-song
+     * failure silent for tens of minutes: loader retries, then recovery
+     * rounds with two-minute resolve caps, then — attempts spent, and
+     * deliberately no skip mid-song — a player parked in IDLE that nothing
+     * re-arms. The watchdog is that re-arm, and only that: it never skips.
+     */
+    private fun startStallWatchdog() {
+        if (stallWatchdogJob?.isActive == true) return
+        watchdogLastProgressAtMs = SystemClock.elapsedRealtime()
+        stallWatchdogJob = scope.launch(Dispatchers.Main) {
+            while (isActive) {
+                delay(STALL_WATCHDOG_TICK_MS)
+                runCatching { stallWatchdogTick() }
+                    .onFailure { TrackLog.w("BitChord", "stall watchdog tick failed: ${it.message}") }
+            }
+        }
+    }
+
+    private fun stallWatchdogTick() {
+        val exoPlayer = player ?: return
+        val item = exoPlayer.currentMediaItem
+        val mediaId = item?.mediaId
+        val now = SystemClock.elapsedRealtime()
+        val position = exoPlayer.currentPosition.coerceAtLeast(0L)
+        if (mediaId != watchdogMediaId) {
+            watchdogMediaId = mediaId
+            watchdogLastPositionMs = position
+            watchdogLastProgressAtMs = now
+            watchdogAttempts = 0
+            watchdogProgressSinceAttemptMs = 0L
+            return
+        }
+        // Audible progress: the playhead moved forward by more than a
+        // sample's worth of jitter. A seek moves it too, and rightly
+        // restarts the stall clock — buffering after a seek is the seek's.
+        val moved = position - watchdogLastPositionMs
+        if (moved > STALL_PROGRESS_EPSILON_MS || moved < -STALL_PROGRESS_EPSILON_MS) {
+            if (moved > 0 && exoPlayer.isPlaying) {
+                watchdogProgressSinceAttemptMs += moved
+                if (watchdogProgressSinceAttemptMs >= StallWatchdog.RESET_AFTER_PROGRESS_MS) {
+                    watchdogAttempts = 0
+                    watchdogProgressSinceAttemptMs = 0L
+                }
+            }
+            watchdogLastPositionMs = position
+            watchdogLastProgressAtMs = now
+            return
+        }
+        val uri = item?.localConfiguration?.uri
+        val decision = StallWatchdog.decide(
+            playWhenReady = exoPlayer.playWhenReady,
+            bufferingOrIdle = exoPlayer.playbackState == Player.STATE_BUFFERING ||
+                exoPlayer.playbackState == Player.STATE_IDLE,
+            msSinceProgress = now - watchdogLastProgressAtMs,
+            recoveryInFlight = recoveryRoundsInFlight > 0,
+            attemptsThisTrack = watchdogAttempts,
+            sleepTimerFired = sleepTimerFiredPause,
+            atQueueEnd = item == null || exoPlayer.playbackState == Player.STATE_ENDED,
+            streamed = uri?.scheme in STREAMED_URI_SCHEMES,
+            versionSwitchInFlight = AppSettings.versionAlignmentInProgress.value,
+        )
+        if (decision != StallWatchdog.Decision.ACT || mediaId == null) return
+        watchdogAttempts++
+        watchdogProgressSinceAttemptMs = 0L
+        // The backoff clock runs from this attempt: the next one needs a
+        // further, longer stall from here.
+        watchdogLastProgressAtMs = now
+        watchdogLastPositionMs = position
+        TrackLog.w(
+            "BitChord",
+            "stall watchdog re-arming $mediaId at ${position}ms " +
+                "(attempt $watchdogAttempts, state ${exoPlayer.playbackState})",
+            about = mediaId,
+        )
+        // Forget the stream choice so prepare() resolves afresh rather
+        // than reopening the URL that just died; claimed as a retry so the
+        // transition it fires is not read as a fresh start.
+        uri?.getQueryParameter("v")?.let(StreamChoice::forget)
+        retryingMediaId = mediaId
+        exoPlayer.seekTo(exoPlayer.currentMediaItemIndex, position)
+        exoPlayer.prepare()
     }
 
     private fun watchSleepTimer() {
@@ -9375,6 +9501,8 @@ class PlaybackService : MediaLibraryService() {
         publishWidgetState(playing = false)
         lyricsTickerJob?.cancel()
         lyricsTickerJob = null
+        stallWatchdogJob?.cancel()
+        stallWatchdogJob = null
         serviceLyricsJob?.cancel()
         serviceLyricsJob = null
         serviceLyrics = null
@@ -12212,6 +12340,15 @@ class PlaybackService : MediaLibraryService() {
 
         /** How many times one track is picked up off the floor — see [recoverFrom]. */
         const val MAX_RECOVERIES = 2
+
+        /** How often the stall watchdog samples the playhead — see [StallWatchdog]. */
+        const val STALL_WATCHDOG_TICK_MS = 5_000L
+
+        /** Playhead movement past this counts as progress, not sampling jitter. */
+        const val STALL_PROGRESS_EPSILON_MS = 500L
+
+        /** URI schemes that are streams the watchdog may re-resolve; downloads and device files are not. */
+        val STREAMED_URI_SCHEMES = setOf("bitchord", "http", "https", "source")
 
         /**
          * How many tracks in a row may be skipped for a plain playback error

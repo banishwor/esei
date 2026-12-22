@@ -43,9 +43,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * once. The player sits buffering meanwhile, and replacing the row interrupts
  * the loader thread, which ends the wait.
  *
- * A row with no audio version is let go — see [settle] — and plays as the
- * original music video, picture and all, rather than leaving the listener with
- * a failure.
+ * A row with no audio version is let go — see [settle] — and plays the
+ * original upload's audio under its artwork, rather than leaving the listener
+ * with a failure. Audio mode never fetches the video stream: see
+ * [showsPicture].
  */
 object MusicOnlyPlayback {
 
@@ -90,10 +91,18 @@ object MusicOnlyPlayback {
     fun isActive(): Boolean =
         AppSettings.preferMusicOnly.value && !ListenTogether.state.value.inParty
 
-    /** Whether [videoId], a music video, shows its picture rather than its artwork. */
+    /**
+     * Whether [videoId], a music video, shows its picture rather than its artwork.
+     *
+     * In Audio mode the answer is no — settled or not — so the video stream
+     * is never fetched and no loading box stands where the artwork belongs.
+     * The one exception is a video the listener switched to by hand for this
+     * track ([keep]): that explicit ask outranks the mode until the mode
+     * itself is changed, which resets it.
+     */
     fun showsPicture(videoId: String): Boolean =
         // [decisions] is read only so that Compose re-asks when it moves.
-        decisions >= 0 && (!isActive() || videoId in kept.value || videoId in settled.value)
+        decisions >= 0 && (!isActive() || videoId in kept.value)
 
     /** Whether this playback URI is a music video still owed its answer. */
     fun holds(uri: Uri): Boolean {

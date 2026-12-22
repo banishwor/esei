@@ -321,4 +321,7 @@
     <!-- Untranslated (English fallback) -->
 <string name="connect_output_subtitle">Esei for desktop · Same network</string>
 <string name="connect_output_playing_there">Playing %1$s there</string>
+    <string name="audio_mode">Audio</string>
+    <string name="video_mode">Video</string>
+    <string name="songs_and_videos">Songs &amp; videos</string>
 </resources>
