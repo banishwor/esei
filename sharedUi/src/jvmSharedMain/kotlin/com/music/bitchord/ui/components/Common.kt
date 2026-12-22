@@ -166,10 +166,13 @@ val SHELF_CARD_WIDTH = 150.dp
  * A track's thumbnail box at [height]: square for a song, 16:9 at the same
  * height for a music video — its picture's own shape, as YouTube Music lists
  * one, rather than a still cropped into a square — unless the listener asked
- * for square, see [VideoThumbnails].
+ * for square, see [VideoThumbnails], or the surface asks for it with
+ * [forceSquare]: a list where video rows sit among song rows (search's All
+ * tab) keeps every thumbnail the same square box, centre-cropped, so the
+ * rows line up instead of alternating widths.
  */
-fun Modifier.trackArtSize(height: Dp, isVideo: Boolean): Modifier =
-    if (isVideo && !VideoThumbnails.square) size(width = height * (16f / 9f), height = height) else size(height)
+fun Modifier.trackArtSize(height: Dp, isVideo: Boolean, forceSquare: Boolean = false): Modifier =
+    if (isVideo && !forceSquare && !VideoThumbnails.square) size(width = height * (16f / 9f), height = height) else size(height)
 
 /**
  * The "Square video thumbnails" setting, as every surface that sizes a music
@@ -351,6 +354,22 @@ fun SongRow(
      */
     showVideoBadge: Boolean = false,
     /**
+     * Crops a video row's thumbnail into the same square box a song row
+     * gets, for those same mixed lists — wide stills among square covers
+     * make the rows uneven. Lists that are all videos (search's Videos tab)
+     * leave it off and keep the picture's own 16:9 shape.
+     */
+    squareThumbnail: Boolean = false,
+    /**
+     * Drops the duration from the trailing edge, for those same mixed
+     * lists: catalogue rows carry no duration and video rows do, so
+     * showing it on one kind only leaves the downloaded ✓ in a different
+     * place on each and the trailing cluster uneven down the list. Hidden
+     * on both, ✓ and ⋮ line up everywhere. All-video lists (search's
+     * Videos tab) leave it off and keep the duration.
+     */
+    hideDuration: Boolean = false,
+    /**
      * A control of the page's own, drawn just ahead of the ⋮ — the Cached
      * songs folder's per-track download button. Null on every other list.
      */
@@ -376,6 +395,8 @@ fun SongRow(
             selected = selected,
             showSourceQuality = showSourceQuality,
             showVideoBadge = showVideoBadge,
+            squareThumbnail = squareThumbnail,
+            hideDuration = hideDuration,
             trailing = trailing,
         )
     }
@@ -518,6 +539,8 @@ private fun SongRowContent(
     selected: Boolean = false,
     showSourceQuality: Boolean = false,
     showVideoBadge: Boolean = false,
+    squareThumbnail: Boolean = false,
+    hideDuration: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val titleColor by animateColorAsState(
@@ -573,7 +596,7 @@ private fun SongRowContent(
                 }
             }
         } else {
-            Box(Modifier.trackArtSize(52.dp, song.isVideo)) {
+            Box(Modifier.trackArtSize(52.dp, song.isVideo, forceSquare = squareThumbnail)) {
                 AsyncImage(
                     model = com.music.bitchord.ui.player.rememberRemoteArtworkUrl(song)?.artworkAt(ROW_ART_PX),
                     contentDescription = null,
@@ -655,7 +678,7 @@ private fun SongRowContent(
                 strokeWidth = 2.dp,
                 color = subtitleColor,
             )
-        } else {
+        } else if (!hideDuration) {
             song.durationText?.let {
                 Spacer(Modifier.width(8.dp))
                 Text(

@@ -391,6 +391,15 @@ fun SearchScreen(
                                     isPlaying = isPlaying && isCurrentRow(row.song),
                                     searchPlayingStyle = true,
                                     showVideoBadge = filter == SearchFilter.ALL,
+                                    // All mixes video rows among song rows:
+                                    // square thumbnails keep the rows even.
+                                    // The Videos tab keeps 16:9.
+                                    squareThumbnail = filter == SearchFilter.ALL,
+                                    // Same list, same reason: no
+                                    // duration on either row kind, so
+                                    // the downloaded ✓ sits in one
+                                    // place on song and video rows alike.
+                                    hideDuration = filter == SearchFilter.ALL,
                                 )
                                 is SearchResult.Browse -> BrowseRow(
                                     item = row.item,
@@ -547,7 +556,10 @@ private fun TopResultCard(
                 model = song.thumbnailUrl?.artworkAt(ROW_ART_PX),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.trackArtSize(72.dp, song.isVideo).clip(RoundedCornerShape(10.dp)),
+                // The card only ever shows on the mixed All tab, so a video
+                // top result takes the same square box as a song one.
+                modifier = Modifier.trackArtSize(72.dp, song.isVideo, forceSquare = true)
+                    .clip(RoundedCornerShape(10.dp)),
             )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
