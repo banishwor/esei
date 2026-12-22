@@ -66,21 +66,28 @@ object MusicOnlyPlayback {
     /** The hold's own limit, past [ANSWER_TIMEOUT_MS]: nothing may wait on the service forever. */
     private const val HOLD_LIMIT_MS = ANSWER_TIMEOUT_MS + 5_000L
 
-    /** Videos the listener switched to by hand from the player, which stay videos. */
-    private val kept = MutableStateFlow<Set<String>>(emptySet())
+    /**
+     * The listener's per-track picture choices, made from the song menu:
+     * [PictureOverrides.kept] videos show their picture despite Audio mode,
+     * [PictureOverrides.hidden] videos hide it despite Video mode. A choice
+     * lasts for this play of the track — moving to another track clears it
+     * ([forgetOverridesExcept]), and changing the mode clears all of them
+     * ([reset]) — so a replay always starts from the global preference.
+     */
+    private val overrides = MutableStateFlow(PictureOverrides())
 
     /** Videos playing as themselves for now, because no audio version was found. */
     private val settled = MutableStateFlow<Set<String>>(emptySet())
 
     /**
-     * Bumped whenever [kept] or [settled] changes. [showsPicture] reads it, so
+     * Bumped whenever [overrides] or [settled] changes. [showsPicture] reads it, so
      * a composable that asked is asked again when a held video settles: that
      * changes no media item, and nothing else would tell the mini player.
      */
     private var decisions by mutableIntStateOf(0)
 
     /** Emits whenever a video's picture verdict may have changed, for callers outside Compose. */
-    val pictureChanges: Flow<Unit> = combine(kept, settled) { _, _ -> }
+    val pictureChanges: Flow<Unit> = combine(overrides, settled) { _, _ -> }
 
     private fun decide(change: () -> Unit) {
         change()
@@ -102,7 +109,7 @@ object MusicOnlyPlayback {
      */
     fun showsPicture(videoId: String): Boolean =
         // [decisions] is read only so that Compose re-asks when it moves.
-        decisions >= 0 && (!isActive() || videoId in kept.value)
+        decisions >= 0 && overrides.value.showsPicture(videoId, musicOnlyActive = isActive())
 
     /** Whether this playback URI is a music video still owed its answer. */
     fun holds(uri: Uri): Boolean {
@@ -111,7 +118,10 @@ object MusicOnlyPlayback {
         if (uri.getQueryParameter("m") != "1") return false
         if (uri.getQueryParameter(DIRECT_YOUTUBE_PARAMETER) == "1") return false
         val videoId = mediaIdIn(uri) ?: return false
-        return isActive() && videoId !in kept.value && videoId !in settled.value
+        // A video the listener chose to hear audio-only is not owed a
+        // conversion either: it plays as itself, picture hidden.
+        return isActive() && videoId !in overrides.value.kept &&
+            videoId !in overrides.value.hidden && videoId !in settled.value
     }
 
     /** A download has no `bitchord` URI, so it is never converted: it is what's on the device. */
@@ -123,15 +133,28 @@ object MusicOnlyPlayback {
     /** A later play asks again, as a failed lookup may only have been the network. */
     fun forgetExcept(videoIds: Set<String>) = decide { settled.update { it intersect videoIds } }
 
-    /** The listener switched to [videoId] by hand. */
-    fun keep(videoId: String) = decide { kept.update { it + videoId } }
+    /** The listener switched to [videoId] by hand: its picture shows. */
+    fun keep(videoId: String) = decide { overrides.update { it.watch(videoId) } }
 
     /** The listener switched away from [videoId] by hand. */
-    fun letGo(videoId: String) = decide { kept.update { it - videoId } }
+    fun letGo(videoId: String) = decide { overrides.update { it.letGo(videoId) } }
+
+    /** "Watch video" from the song menu: [videoId]'s picture shows for this play. */
+    fun watch(videoId: String) = keep(videoId)
+
+    /** "Audio only" from the song menu: [videoId]'s picture hides for this play. */
+    fun hidePicture(videoId: String) = decide { overrides.update { it.hide(videoId) } }
+
+    /**
+     * Playback moved on: choices made for other tracks are spent, so a
+     * replay of one starts from the global preference again.
+     */
+    fun forgetOverridesExcept(videoId: String?) =
+        decide { overrides.update { it.only(videoId) } }
 
     /** The setting changed, so nothing decided under the old value stands. */
     fun reset() = decide {
-        kept.value = emptySet()
+        overrides.value = PictureOverrides()
         settled.value = emptySet()
     }
 
@@ -140,10 +163,11 @@ object MusicOnlyPlayback {
             combine(
                 AppSettings.preferMusicOnly,
                 ListenTogether.state,
-                kept,
+                overrides,
                 settled,
-            ) { on, party, keptNow, settledNow ->
-                !on || party.inParty || videoId in keptNow || videoId in settledNow
+            ) { on, party, overridesNow, settledNow ->
+                !on || party.inParty || videoId in overridesNow.kept ||
+                    videoId in overridesNow.hidden || videoId in settledNow
             }.first { it }
         }
     }
@@ -177,6 +201,54 @@ object MusicOnlyPlayback {
         }
     }
 }
+
+/**
+ * The listener's per-track picture choices for this play of a track.
+ *
+ * Pure, so the menu's behaviour can be tested without a player: [watch]
+ * and [hide] are the song menu's two presentation rows, [only] is playback
+ * moving on, and [showsPicture] is the verdict the picture player keys
+ * off — hiding the picture is what stops the video stream being fetched.
+ */
+data class PictureOverrides(
+    val kept: Set<String> = emptySet(),
+    val hidden: Set<String> = emptySet(),
+) {
+    /** Show [videoId]'s picture whatever the mode says. */
+    fun watch(videoId: String): PictureOverrides =
+        copy(kept = kept + videoId, hidden = hidden - videoId)
+
+    /** Hide [videoId]'s picture whatever the mode says. */
+    fun hide(videoId: String): PictureOverrides =
+        copy(kept = kept - videoId, hidden = hidden + videoId)
+
+    /** Drop the "show" choice for [videoId], leaving the mode to decide. */
+    fun letGo(videoId: String): PictureOverrides = copy(kept = kept - videoId)
+
+    /** Keep only [videoId]'s choice; every other track's is spent. */
+    fun only(videoId: String?): PictureOverrides = PictureOverrides(
+        kept = kept intersect setOfNotNull(videoId),
+        hidden = hidden intersect setOfNotNull(videoId),
+    )
+
+    fun showsPicture(videoId: String, musicOnlyActive: Boolean): Boolean =
+        videoId !in hidden && (!musicOnlyActive || videoId in kept)
+}
+
+/** Which presentation row the song menu offers for the playing track. */
+enum class PresentationAction { WATCH_VIDEO, AUDIO_ONLY }
+
+/**
+ * The menu's presentation row for a playing track: a video row offers the
+ * opposite of what is on screen; an audio row has no picture to toggle,
+ * so it offers nothing (its path to video is the version swap).
+ */
+fun presentationAction(isVideoRow: Boolean, pictureShowing: Boolean): PresentationAction? =
+    when {
+        !isVideoRow -> null
+        pictureShowing -> PresentationAction.AUDIO_ONLY
+        else -> PresentationAction.WATCH_VIDEO
+    }
 
 /**
  * This audio version, standing in [video]'s place in the queue.

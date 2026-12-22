@@ -167,6 +167,15 @@ fun SongActionsMenu(
      * [com.music.bitchord.playback.PlaybackService.smoothSwapCurrentTrackVersion].
      */
     onToggleAudioVersion: (() -> Unit)? = null,
+    /**
+     * Shows or hides the playing video's picture for this play of the
+     * track — the same recording, presentation only. Null hides the row:
+     * offered only while a video row is playing. Sits above the version
+     * swap, which is a different question (which recording).
+     */
+    onTogglePresentation: (() -> Unit)? = null,
+    /** True when the picture is showing, so the row offers "Audio only". */
+    presentationPictureShowing: Boolean = false,
     /** Which cut is playing now, so the row can offer the other one. */
     isAudioVersion: Boolean = false,
     /**
@@ -251,7 +260,7 @@ fun SongActionsMenu(
 
         // Remove from history — only shown when opened from the History screen
         // and the track has a feedback token. Sits at the top of the action
-        // list, directly below the quick actions and above Convert to video.
+        // list, directly below the quick actions and above the version rows.
         onRemoveFromHistory?.let {
             if (startsGroup()) IosMenuSeparator()
             ActionRow(
@@ -271,7 +280,7 @@ fun SongActionsMenu(
         // a substituted copy, the other for a track held on YouTube's own —
         // and between them they are the whole of the choice, which is why they
         // sit in the same group.
-        if (onRollbackToOriginal != null || onUpgradeQuality != null || onToggleAudioVersion != null) {
+        if (onRollbackToOriginal != null || onUpgradeQuality != null || onToggleAudioVersion != null || onTogglePresentation != null) {
             if (startsGroup()) IosMenuSeparator()
             (onRollbackToOriginal ?: onUpgradeQuality)?.let {
                 ActionRow(
@@ -288,9 +297,23 @@ fun SongActionsMenu(
                     onClick = it,
                 )
             }
+            // Presentation first: same recording, picture on or off,
+            // answered instantly. The version swap below it is which
+            // recording, and may take a lookup to answer.
+            onTogglePresentation?.let {
+                ActionRow(
+                    icon = if (presentationPictureShowing) SfIcons.MusicNote else SfIcons.Video,
+                    label = stringResource(
+                        if (presentationPictureShowing) R.string.audio_only
+                        else R.string.watch_video,
+                    ),
+                    accent = palette.accent,
+                    onClick = it,
+                )
+            }
             // Which recording, not which quality — a different question from
-            // the row above, so it sits right under it rather than merged
-            // into it.
+            // the rows above, so it sits right under them rather than merged
+            // into them.
             onToggleAudioVersion?.let {
                 ActionRow(
                     icon = if (isAudioVersion) SfIcons.Video else SfIcons.MusicNote,

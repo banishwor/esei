@@ -136,6 +136,7 @@ import com.music.bitchord.auth.SpotifyLoginScreen
 import com.music.bitchord.auth.WebSessionMode
 import com.music.bitchord.auth.YtMusicLoginScreen
 import com.music.bitchord.data.AppUpdateChecker
+import com.music.bitchord.data.VersionLookup
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.listentogether.JamInviteLink
 import com.music.bitchord.data.listentogether.ListenTogether
@@ -214,7 +215,10 @@ import com.music.bitchord.data.spotify.SPOTIFY_PAGE_PREFIX
 import com.music.bitchord.playback.AudioCache
 import com.music.bitchord.playback.LinkRequest
 import com.music.bitchord.playback.MusicLink
+import com.music.bitchord.playback.MusicOnlyPlayback
 import com.music.bitchord.playback.OriginalVersion
+import com.music.bitchord.playback.PresentationAction
+import com.music.bitchord.playback.presentationAction
 import com.music.bitchord.playback.PlayerDeepLink
 import com.music.bitchord.playback.QueueBuilder
 import com.music.bitchord.playback.QueueCoordinator
@@ -1507,7 +1511,17 @@ private fun BitChordApp(
         if (pauseWhileResolving) c.pause()
         try {
             TrackLog.d("Player", "audio switch requested for '${song.title}'", song.videoId)
-            val audio = runCatching { YtMusicRepository.resolveAudio(song) }.getOrNull()
+            // The menu has closed by now; say the lookup is running, or
+            // the next ten seconds look like the tap did nothing. A
+            // cached answer needs no announcement.
+            if (!pauseWhileResolving &&
+                YtMusicRepository.cachedAudioVersion(song.videoId) == null
+            ) {
+                showQueueNotice(versionContext.getString(R.string.finding_audio_version))
+            }
+            val lookup = runCatching { YtMusicRepository.resolveAudioVersion(song) }
+                .getOrElse { VersionLookup.Failed }
+            val audio = (lookup as? VersionLookup.Found)?.song
             val stillCurrent = c.currentMediaItemIndex == index &&
                 c.currentMediaItem?.mediaId == song.videoId
 
@@ -1515,9 +1529,23 @@ private fun BitChordApp(
             // to release the loading state and resume it immediately.
             if (audio == null || audio.videoId == song.videoId) {
                 TrackLog.w("Player", "audio switch found no distinct official song", song.videoId)
-                // The switch is always offered now, so say when there was nothing to switch to.
-                if (song.videoId !in missingVersions) missingVersions += song.videoId
-                if (stillCurrent) showQueueNotice(versionContext.getString(R.string.no_audio_version))
+                // The switch is always offered now, so say when there was
+                // nothing to switch to. Only a genuine "none" greys the
+                // row for the session; a failed lookup may succeed later.
+                if (lookup == VersionLookup.None && song.videoId !in missingVersions) {
+                    missingVersions += song.videoId
+                }
+                if (stillCurrent) {
+                    showQueueNotice(
+                        versionContext.getString(
+                            if (lookup == VersionLookup.Failed) {
+                                R.string.version_lookup_failed
+                            } else {
+                                R.string.no_audio_version
+                            },
+                        ),
+                    )
+                }
                 if (stillCurrent && resumeAfterResolution) c.play()
                 return
             }
@@ -1581,14 +1609,33 @@ private fun BitChordApp(
         if (pauseWhileResolving) c.pause()
         try {
             TrackLog.d("Player", "video switch requested for '${song.title}'", song.videoId)
-            val video = runCatching { YtMusicRepository.resolveVideo(song) }.getOrNull()
+            if (!pauseWhileResolving &&
+                YtMusicRepository.cachedVideoVersion(song.videoId) == null
+            ) {
+                showQueueNotice(versionContext.getString(R.string.finding_video_version))
+            }
+            val lookup = runCatching { YtMusicRepository.resolveVideoVersion(song) }
+                .getOrElse { VersionLookup.Failed }
+            val video = (lookup as? VersionLookup.Found)?.song
             val stillCurrent = c.currentMediaItemIndex == index &&
                 c.currentMediaItem?.mediaId == song.videoId
 
             if (video == null || video.videoId == song.videoId) {
                 TrackLog.w("Player", "video switch found no distinct video", song.videoId)
-                if (song.videoId !in missingVersions) missingVersions += song.videoId
-                if (stillCurrent) showQueueNotice(versionContext.getString(R.string.no_video_version))
+                if (lookup == VersionLookup.None && song.videoId !in missingVersions) {
+                    missingVersions += song.videoId
+                }
+                if (stillCurrent) {
+                    showQueueNotice(
+                        versionContext.getString(
+                            if (lookup == VersionLookup.Failed) {
+                                R.string.version_lookup_failed
+                            } else {
+                                R.string.no_video_version
+                            },
+                        ),
+                    )
+                }
                 if (stillCurrent && resumeAfterResolution) c.play()
                 return
             }
@@ -4784,6 +4831,34 @@ private fun BitChordApp(
             } else {
                 null
             }
+            // Presentation, beside the version swap above: the same
+            // recording with its picture on or off, for this play of the
+            // track. Offered only while a video row is the playing track —
+            // an audio row has no picture to toggle. The global mode is
+            // untouched; the next track follows it as before.
+            val presentationSong = versionEffectiveSong.takeIf {
+                it.isVideo && controller?.currentMediaItem?.mediaId == song.videoId
+            }
+            val presentationPictureShowing = presentationSong?.let {
+                MusicOnlyPlayback.showsPicture(it.videoId)
+            } ?: false
+            val onTogglePresentation: (() -> Unit)? = presentationSong?.let { video ->
+                when (presentationAction(isVideoRow = true, pictureShowing = presentationPictureShowing)) {
+                    PresentationAction.WATCH_VIDEO -> {
+                        {
+                            songActions = null
+                            MusicOnlyPlayback.watch(video.videoId)
+                        }
+                    }
+                    PresentationAction.AUDIO_ONLY -> {
+                        {
+                            songActions = null
+                            MusicOnlyPlayback.hidePicture(video.videoId)
+                        }
+                    }
+                    null -> null
+                }
+            }
             // The library toggle needs tokens only YouTube can mint, and the
             // rating it comes back with is more authoritative than anything
             // the library feed knew — so the menu asks as it opens.
@@ -4999,6 +5074,8 @@ private fun BitChordApp(
                 },
                 upgradeQualityInProgress = fromPlayer && song.videoId in qualityUpgradesInFlight,
                 onToggleAudioVersion = onToggleVersion,
+                onTogglePresentation = onTogglePresentation,
+                presentationPictureShowing = presentationPictureShowing,
                 isAudioVersion = menuIsAudioVersion,
                 audioVersionMissing = song.videoId in missingVersions,
                 // Hidden outright when there's no real YouTube id behind
