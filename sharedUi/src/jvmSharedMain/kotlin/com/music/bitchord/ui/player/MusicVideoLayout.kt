@@ -86,8 +86,6 @@ internal fun FullscreenVideoPlayer(
     rendered: Boolean,
     onExitFullscreen: () -> Unit,
     onOpenQuality: () -> Unit,
-    audioSelected: Boolean = true,
-    onSetAudioVideoMode: (Boolean) -> Unit = {},
     scrubber: @Composable () -> Unit,
     transport: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -173,11 +171,6 @@ internal fun FullscreenVideoPlayer(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    AudioVideoToggle(
-                        audioSelected = audioSelected,
-                        onSelect = onSetAudioVideoMode,
-                        modifier = Modifier.padding(end = 10.dp),
-                    )
                     VideoCornerControls(fullscreen = true, onToggleFullscreen = onExitFullscreen, onOpenQuality = onOpenQuality)
                 }
                 Box(
@@ -212,59 +205,6 @@ internal fun VideoLoadingBackdrop(modifier: Modifier = Modifier) {
             color = Color.White,
             strokeWidth = 3.dp,
             modifier = Modifier.size(36.dp),
-        )
-    }
-}
-
-/**
- * The Audio|Video switch, floating over the artwork's (or the video's)
- * top-left corner in the same glass as the corner controls. One global
- * choice, remembered: Audio hears the track with no video stream fetched,
- * Video shows the picture. [onSelect] is told true for Video, false for
- * Audio; tapping the side already chosen does nothing.
- */
-@Composable
-internal fun AudioVideoToggle(
-    audioSelected: Boolean,
-    onSelect: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color.Black.copy(alpha = 0.38f))
-            .padding(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AudioVideoSegment(
-            label = stringResource(Res.string.audio_mode),
-            selected = audioSelected,
-            onClick = { if (!audioSelected) onSelect(false) },
-        )
-        AudioVideoSegment(
-            label = stringResource(Res.string.video_mode),
-            selected = !audioSelected,
-            onClick = { if (audioSelected) onSelect(true) },
-        )
-    }
-}
-
-@Composable
-private fun AudioVideoSegment(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (selected) Color.White.copy(alpha = 0.92f) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = if (selected) Color.Black else Color.White.copy(alpha = 0.85f),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
         )
     }
 }
