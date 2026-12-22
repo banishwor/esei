@@ -1427,6 +1427,12 @@ class PlaybackService : MediaLibraryService() {
                 return
             }
 
+            // A per-track picture choice ("Watch video" / "Audio only" in
+            // the song menu) lasts for this play of the track: moving on
+            // spends every other track's, so a replay starts from the
+            // global Audio/Video preference again.
+            MusicOnlyPlayback.forgetOverridesExcept(mediaItem?.mediaId)
+
             // A skip someone asked for: a headset button, the notification or
             // the watch (an in-app press has already buzzed, and the gate in
             // playPlayback drops this echo of it). Not the queue moving on by

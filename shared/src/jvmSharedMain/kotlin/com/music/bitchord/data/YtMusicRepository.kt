@@ -40,6 +40,16 @@ import kotlinx.serialization.json.JsonObject
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
+/**
+ * The answer to a counterpart-version lookup, told apart so callers do
+ * not mistake a failed search for a genuine "there is no other version".
+ */
+sealed interface VersionLookup {
+    data class Found(val song: Song) : VersionLookup
+    data object None : VersionLookup
+    data object Failed : VersionLookup
+}
+
 /** Suspend API over Innertube. Every call returns a Result so the UI can show a real error. */
 object YtMusicRepository {
 
@@ -50,8 +60,12 @@ object YtMusicRepository {
     // answer makes the eventual player switch use the exact rendition whose
     // bytes were warmed, without repeating a 10–30 second catalogue search.
     private val audioVersionCache = ConcurrentHashMap<String, Song>()
-    // Cache for video version lookups from audio tracks (null means no video found).
-    private val videoVersionCache = ConcurrentHashMap<String, Song?>()
+    // Cache for video version lookups from audio tracks. A lookup that
+    // genuinely found no video is remembered in [videoVersionMissing] —
+    // never as a null value, which ConcurrentHashMap refuses.
+    private val videoVersionCache = ConcurrentHashMap<String, Song>()
+    private val videoVersionMissing: MutableSet<String> =
+        java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
     // (from, to) -> YouTube's own alignment between two versions, kept for
     // both directions so switching back lines up without asking again.
@@ -74,6 +88,7 @@ object YtMusicRepository {
     /** Switching [audioId] back to video returns to [video], the row it was converted from. */
     fun rememberVideoVersion(audioId: String, video: Song) {
         videoVersionCache[audioId] = video
+        videoVersionMissing.remove(audioId)
     }
 
     /**
@@ -580,12 +595,23 @@ object YtMusicRepository {
      * [InnertubeParser.parseSearch]), so every candidate here is audio-only
      * without a second check.
      */
-    suspend fun resolveAudio(song: Song): Song {
-        if (!song.isVideo) return song
-        audioVersionCache[song.videoId]?.let { return it }
+    suspend fun resolveAudio(song: Song): Song =
+        (resolveAudioVersion(song) as? VersionLookup.Found)?.song ?: song
+
+    /**
+     * [resolveAudio] with the answer told apart: a counterpart found, a
+     * genuine "there is none", or a lookup that failed and says nothing.
+     * The song menu greys its row only for the genuine answer.
+     */
+    suspend fun resolveAudioVersion(song: Song): VersionLookup {
+        if (!song.isVideo) return VersionLookup.None
+        audioVersionCache[song.videoId]?.let { cached ->
+            return if (cached.videoId == song.videoId) VersionLookup.None
+            else VersionLookup.Found(cached)
+        }
         officialVersion(song, wantAudio = true)?.let { audio ->
             audioVersionCache[song.videoId] = audio
-            return audio
+            return VersionLookup.Found(audio)
         }
         val target = TrackMatcher.targetOf(song)
         var searchFailed = false
@@ -599,7 +625,7 @@ object YtMusicRepository {
             TrackMatcher.best(candidates, target)?.let { match ->
                 Log.d(TAG, "audio switch: '${song.title}' -> '${match.title}' ($query)")
                 audioVersionCache[song.videoId] = match
-                return match
+                return VersionLookup.Found(match)
             }
             // Music-video timing is visual timing, not the audio release's
             // timing. The manual switch may therefore use the exact official
@@ -607,12 +633,12 @@ object YtMusicRepository {
             TrackMatcher.bestOfficialAudioForVideo(candidates, target)?.let { match ->
                 Log.d(TAG, "audio switch: accepted video/runtime drift '${song.title}' -> '${match.title}' ($query)")
                 audioVersionCache[song.videoId] = match
-                return match
+                return VersionLookup.Found(match)
             }
         }
         Log.w(TAG, "audio switch: no official song match for '${song.title}' by '${song.artist}'")
         if (!searchFailed) audioVersionCache[song.videoId] = song
-        return song
+        return if (searchFailed) VersionLookup.Failed else VersionLookup.None
     }
 
     /**
@@ -623,16 +649,23 @@ object YtMusicRepository {
      * This is the inverse of [resolveAudio] - it finds the music video
      * for a catalogue track. Returns null when no video version is found.
      */
-    suspend fun resolveVideo(song: Song): Song? {
-        if (song.isVideo) return null
-        videoVersionCache[song.videoId]?.let { return it }
+    suspend fun resolveVideo(song: Song): Song? =
+        (resolveVideoVersion(song) as? VersionLookup.Found)?.song
+
+    /** [resolveVideo] with the answer told apart — see [resolveAudioVersion]. */
+    suspend fun resolveVideoVersion(song: Song): VersionLookup {
+        if (song.isVideo) return VersionLookup.None
+        videoVersionCache[song.videoId]?.let { return VersionLookup.Found(it) }
+        if (song.videoId in videoVersionMissing) return VersionLookup.None
         officialVersion(song, wantAudio = false)?.let { video ->
             videoVersionCache[song.videoId] = video
-            return video
+            return VersionLookup.Found(video)
         }
         val target = TrackMatcher.targetOf(song)
+        var searchFailed = false
         for (query in TrackMatcher.queries(target)) {
             val candidates = search(query, SearchFilter.VIDEOS)
+                .onFailure { searchFailed = true }
                 .getOrNull()
                 ?.filterIsInstance<SearchResult.Track>()
                 ?.map { it.song }
@@ -640,12 +673,14 @@ object YtMusicRepository {
             TrackMatcher.best(candidates, target)?.let { match ->
                 Log.d(TAG, "video switch: '${song.title}' -> '${match.title}' ($query)")
                 videoVersionCache[song.videoId] = match
-                return match
+                return VersionLookup.Found(match)
             }
         }
         Log.w(TAG, "video switch: no video match for '${song.title}' by '${song.artist}'")
-        videoVersionCache[song.videoId] = null
-        return null
+        // "Nothing turned up" is only remembered when the searches
+        // actually answered, as in [resolveAudioVersion].
+        if (!searchFailed) videoVersionMissing += song.videoId
+        return if (searchFailed) VersionLookup.Failed else VersionLookup.None
     }
 
     /**

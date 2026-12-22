@@ -156,8 +156,13 @@
     <string name="widget_preview_pill">Şarkı adı - Sanatçı</string>
     <string name="download_quality">İndirme kalitesi</string>
     <string name="download_wifi_only">Yalnızca Wi-Fi üzerinden indir</string>
-    <string name="convert_to_audio">Sese dönüştür</string>
-    <string name="convert_to_video">Videoya dönüştür</string>
+    <string name="convert_to_audio">Play audio version</string>
+    <string name="convert_to_video">Play video version</string>
+    <string name="watch_video">Watch video</string>
+    <string name="audio_only">Audio only</string>
+    <string name="finding_audio_version">Finding the audio version…</string>
+    <string name="finding_video_version">Finding the video version…</string>
+    <string name="version_lookup_failed">Couldn’t look for the other version. Check your connection and try again.</string>
     <string name="converting_to_audio">Sese dönüştürülüyor…</string>
     <string name="revert_to_original">Orijinaline geri dön</string>
     <string name="spatial_audio">Uzamsal ses</string>
@@ -1754,5 +1759,5 @@
     <string name="audio_mode">Audio</string>
     <string name="video_mode">Video</string>
     <string name="playback_mode">Audio or video</string>
-    <string name="playback_mode_subtitle">Audio plays the track without loading any video. Video shows the music video picture. The choice is remembered and can be changed in the player.</string>
+    <string name="playback_mode_subtitle">Audio plays the track without loading any video. Video shows the music video picture. The choice is remembered. For one song, use Watch video or Audio only in its menu.</string>
 </resources>
