@@ -1628,6 +1628,31 @@ private fun BitChordApp(
         }
     }
 
+    /**
+     * The player's Audio|Video switch. The choice is the one global
+     * [AppSettings.preferMusicOnly] (Audio = true), remembered across songs
+     * and restarts; the service's own collector converts or releases the
+     * queue around the playhead when it flips.
+     *
+     * Flipping to Audio needs nothing more here: the picture goes away at
+     * once and the service converts the playing video to its audio version
+     * at the same position, or lets a video with no audio version play its
+     * own audio under the artwork.
+     *
+     * Flipping to Video on a catalogue row swaps in its music video at the
+     * same position, resolving it the way the menu's version switch does —
+     * and saying so when the song has none, rather than leaving the switch
+     * looking broken. A row that is already a video just shows its picture.
+     */
+    fun setAudioVideoMode(video: Boolean) {
+        if (AppSettings.preferMusicOnly.value == !video) return
+        AppSettings.setPreferMusicOnly(!video)
+        if (!video) return
+        val song = player.song ?: return
+        if (song.isVideo || song.isPodcast || song.localUri != null) return
+        scope.launch { switchToVideo(song, pauseWhileResolving = false) }
+    }
+
     fun playFrom(
         allSongs: List<Song>,
         allIndex: Int,
@@ -2772,6 +2797,7 @@ private fun BitChordApp(
                 // this path and the notification use exactly one loader.
                 if (!refusedByHost()) controller?.toggleAutoplay()
             },
+            onSetAudioVideoMode = { video -> setAudioVideoMode(video) },
             queueAutoMixControl = { pillModifier ->
                 val autoMix by AppSettings.smartFadeEnabled.collectAsStateWithLifecycle()
                 val bitPerfectReady by BitPerfectOutput.ready.collectAsStateWithLifecycle()

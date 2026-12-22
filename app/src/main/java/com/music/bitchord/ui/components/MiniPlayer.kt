@@ -430,7 +430,10 @@ fun MiniPlayer(
         ) {
             // A music video plays here at its own 16:9, as the web player's
             // mini player does, rather than cropped into the square cover.
-            val showsPicture = song.isVideo && MusicOnlyPlayback.showsPicture(song.videoId)
+            // Collected so an Audio|Video flip re-asks the picture question at once.
+            val preferMusicOnly by AppSettings.preferMusicOnly.collectAsStateWithLifecycle()
+            val showsPicture = song.isVideo &&
+                (!preferMusicOnly || MusicOnlyPlayback.showsPicture(song.videoId))
             val artWidth by animateDpAsState(
                 targetValue = if (showsPicture && !VideoThumbnails.square) VIDEO_ART_WIDTH else 40.dp,
                 label = "miniArtWidth",

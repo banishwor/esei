@@ -1765,4 +1765,8 @@
 <string name="connect_addon_already">%1$s is already here</string>
 <string name="connect_addon_failed">Couldn\'t add %1$s</string>
 <string name="connect_footer">Works on the same Wi-Fi or Ethernet network, on this phone\'s hotspot, and over USB tethering. A paired PC reconnects by itself, even after a restart or an IP address change.</string>
+    <string name="audio_mode">Audio</string>
+    <string name="video_mode">Video</string>
+    <string name="playback_mode">Audio or video</string>
+    <string name="playback_mode_subtitle">Audio plays the track without loading any video. Video shows the music video picture. The choice is remembered and can be changed in the player.</string>
 </resources>

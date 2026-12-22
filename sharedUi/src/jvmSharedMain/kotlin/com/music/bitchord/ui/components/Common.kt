@@ -256,6 +256,21 @@ fun libraryGrid(available: Dp): LibraryGridSpec {
     return LibraryGridSpec(columns, cardWidth)
 }
 
+/** The small "Video" pill marking a video-upload row among catalogue songs. */
+@Composable
+fun VideoBadge(color: Color, modifier: Modifier = Modifier) {
+    Text(
+        text = stringResource(Res.string.video_mode),
+        style = MaterialTheme.typography.labelSmall,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier
+            .background(color.copy(alpha = 0.14f), RoundedCornerShape(50))
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+    )
+}
+
 /**
  * One track row, used by search, library and detail pages.
  *
@@ -330,6 +345,12 @@ fun SongRow(
      */
     showSourceQuality: Boolean = false,
     /**
+     * Marks a video-upload row with a small "Video" badge, for lists where
+     * catalogue songs and videos sit side by side: search's All tab. The
+     * badge only ever draws on a row that is a video.
+     */
+    showVideoBadge: Boolean = false,
+    /**
      * A control of the page's own, drawn just ahead of the ⋮ — the Cached
      * songs folder's per-track download button. Null on every other list.
      */
@@ -354,6 +375,7 @@ fun SongRow(
             searchPlayingStyle = searchPlayingStyle,
             selected = selected,
             showSourceQuality = showSourceQuality,
+            showVideoBadge = showVideoBadge,
             trailing = trailing,
         )
     }
@@ -495,6 +517,7 @@ private fun SongRowContent(
     searchPlayingStyle: Boolean = false,
     selected: Boolean = false,
     showSourceQuality: Boolean = false,
+    showVideoBadge: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val titleColor by animateColorAsState(
@@ -582,7 +605,12 @@ private fun SongRowContent(
                 song.downloadFormat,
             ).joinToString(" · ")
             val quality = if (showSourceQuality) song.sourceQualityBadge() else null
+            val videoBadge = showVideoBadge && song.isVideo
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (videoBadge) {
+                    VideoBadge(color = subtitleColor)
+                    if (quality != null || subtitle.isNotEmpty()) Spacer(Modifier.width(6.dp))
+                }
                 if (quality != null) {
                     SourceQualityBadge(
                         quality = quality,

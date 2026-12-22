@@ -20,6 +20,7 @@ import com.music.bitchord.data.model.playlistMoves
 import com.music.bitchord.data.model.PlaylistPrivacy
 import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.SearchResult
+import com.music.bitchord.data.model.mergeAllSearchResults
 import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.SongMenu
@@ -378,22 +379,123 @@ object YtMusicRepository {
      */
     suspend fun searchPage(query: String, filter: SearchFilter, anonymous: Boolean = true): Result<SearchPage> =
         call("search:${filter.name}") {
-            InnertubeParser.parseSearchPage(
-                Innertube.search(query, filter.params, anonymous),
-                includeVideos = filter == SearchFilter.VIDEOS,
-            ).let { page ->
-                SearchPage(page.rows.distinctBy { it.identityKey() }, page.continuation)
+            if (filter != SearchFilter.ALL) {
+                return@call InnertubeParser.parseSearchPage(
+                    Innertube.search(query, filter.params, anonymous),
+                    includeVideos = filter == SearchFilter.VIDEOS,
+                ).let { page ->
+                    SearchPage(page.rows.distinctBy { it.identityKey() }, page.continuation)
+                }
+            }
+            // All is songs and videos together, always: music uploaded as an
+            // ordinary YouTube video has no catalogue row, so it exists only
+            // in the Videos answer. Both are asked at once and merged by
+            // [mergeAllSearchResults]; either one failing leaves the other's
+            // rows standing rather than failing the whole search.
+            coroutineScope {
+                val all = async {
+                    runCatching {
+                        InnertubeParser.parseSearchPage(
+                            Innertube.search(query, SearchFilter.ALL.params, anonymous),
+                            includeVideos = false,
+                        )
+                    }
+                }
+                val videos = async {
+                    runCatching {
+                        InnertubeParser.parseSearchPage(
+                            Innertube.search(query, SearchFilter.VIDEOS.params, anonymous),
+                            includeVideos = true,
+                        )
+                    }
+                }
+                val allPage = all.await()
+                val videosPage = videos.await()
+                if (allPage.isFailure && videosPage.isFailure) {
+                    throw allPage.exceptionOrNull() ?: videosPage.exceptionOrNull()
+                        ?: IllegalStateException("search failed")
+                }
+                val merged = mergeAllSearchResults(
+                    allPage.getOrNull()?.rows.orEmpty(),
+                    videosPage.getOrNull()?.rows.orEmpty(),
+                )
+                SearchPage(
+                    merged.distinctBy { it.identityKey() },
+                    encodeAllContinuation(
+                        allPage.getOrNull()?.continuation,
+                        videosPage.getOrNull()?.continuation,
+                    ),
+                )
             }
         }
 
     /** Fetches the next page of a search only when the result list needs it. */
     suspend fun searchContinuation(token: String, filter: SearchFilter): Result<SearchPage> = call("search:continuation") {
-        InnertubeParser.parseSearchPage(
-            Innertube.searchContinuation(token),
-            includeVideos = filter == SearchFilter.VIDEOS,
-        ).let { page ->
-            SearchPage(page.rows.distinctBy { it.identityKey() }, page.continuation)
+        if (filter != SearchFilter.ALL) {
+            return@call InnertubeParser.parseSearchPage(
+                Innertube.searchContinuation(token),
+                includeVideos = filter == SearchFilter.VIDEOS,
+            ).let { page ->
+                SearchPage(page.rows.distinctBy { it.identityKey() }, page.continuation)
+            }
         }
+        // The All page's token carries both answers' continuations; each
+        // side continues independently, and a side with no token (or a
+        // failed page) simply stops contributing rows.
+        val (allToken, videosToken) = decodeAllContinuation(token)
+        coroutineScope {
+            val all = async {
+                allToken?.let {
+                    runCatching {
+                        InnertubeParser.parseSearchPage(
+                            Innertube.searchContinuation(it),
+                            includeVideos = false,
+                        )
+                    }
+                }
+            }
+            val videos = async {
+                videosToken?.let {
+                    runCatching {
+                        InnertubeParser.parseSearchPage(
+                            Innertube.searchContinuation(it),
+                            includeVideos = true,
+                        )
+                    }
+                }
+            }
+            val allPage = all.await()?.getOrNull()
+            val videosPage = videos.await()?.getOrNull()
+            val merged = mergeAllSearchResults(
+                allPage?.rows.orEmpty(),
+                videosPage?.rows.orEmpty(),
+            )
+            SearchPage(
+                merged.distinctBy { it.identityKey() },
+                encodeAllContinuation(allPage?.continuation, videosPage?.continuation),
+            )
+        }
+    }
+
+    /**
+     * The All tab's paired continuation: the mixed page's token and the
+     * Videos page's, length-prefixed so neither token's own characters can
+     * be mistaken for the join. Null when neither side has a next page.
+     */
+    private fun encodeAllContinuation(all: String?, videos: String?): String? {
+        if (all == null && videos == null) return null
+        return "esei-all-v1:${all?.length ?: -1}:${all.orEmpty()}${videos.orEmpty()}"
+    }
+
+    private fun decodeAllContinuation(token: String): Pair<String?, String?> {
+        val prefix = "esei-all-v1:"
+        if (!token.startsWith(prefix)) return token to null
+        val rest = token.removePrefix(prefix)
+        val length = rest.substringBefore(':').toIntOrNull() ?: return token to null
+        val body = rest.substringAfter(':', "")
+        if (length < 0) return null to body.ifEmpty { null }
+        if (body.length < length) return token to null
+        return body.take(length) to body.drop(length).ifEmpty { null }
     }
 
     /**

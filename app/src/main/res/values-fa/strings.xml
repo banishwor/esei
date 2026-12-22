@@ -1557,4 +1557,8 @@
 <string name="diwali_title">Esei wishes you a Happy Diwali</string>
 <string name="diwali_subtitle">May this festival of lights fill your home with joy and your days with music.</string>
 <string name="diwali_cta">Let\'s Celebrate</string>
+    <string name="audio_mode">Audio</string>
+    <string name="video_mode">Video</string>
+    <string name="playback_mode">Audio or video</string>
+    <string name="playback_mode_subtitle">Audio plays the track without loading any video. Video shows the music video picture. The choice is remembered and can be changed in the player.</string>
 </resources>
