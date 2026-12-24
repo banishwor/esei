@@ -1816,4 +1816,6 @@
     <string name="video_mode">Video</string>
     <string name="playback_mode">Audio or video</string>
     <string name="playback_mode_subtitle">Audio plays the track without loading any video. Video shows the music video picture. The choice is remembered. For one song, use Watch video or Audio only in its menu.</string>
+    <string name="fullscreen">מסך מלא</string>
+    <string name="exit_fullscreen">יציאה ממסך מלא</string>
 </resources>

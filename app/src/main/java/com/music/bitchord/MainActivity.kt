@@ -628,6 +628,13 @@ private fun BitChordApp(
     // tap) does not end the watch context: the picture keeps playing in
     // the mini player, and tapping that returns here.
     var showWatchPage by rememberSaveable { mutableStateOf(false) }
+    // The watch page full screen: the same surface grown to the whole
+    // window, so the tab chrome (top bar, nav/mini-player bars) stands
+    // down while it is up. Only ever true on the watch page itself.
+    var watchFullscreen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(showWatchPage, selectedTab) {
+        if (!showWatchPage || selectedTab != TAB_VIDEO) watchFullscreen = false
+    }
     // One-time migration for the tab swap: a saved selectedTab of 2 from
     // before the swap meant Radio, not Video, so restore that place as
     // Explore with the Radio page pushed instead of landing on Video.
@@ -3079,6 +3086,10 @@ private fun BitChordApp(
     val goBack: () -> Unit = {
         if (!navigator.pop()) {
             when {
+                // Full screen unwinds before the page does. (The watch
+                // page's own back handler normally takes this step; this
+                // is the same step for any other way back is asked.)
+                showWatchPage && watchFullscreen -> watchFullscreen = false
                 // Leaving the watch page keeps the picture playing in
                 // the mini player; only the page goes.
                 showWatchPage -> showWatchPage = false
@@ -4107,13 +4118,40 @@ private fun BitChordApp(
                                             current.isVideo &&
                                                 MusicOnlyPlayback.showsPicture(current.videoId)
                                         } == true,
+                                        positionMs = player.position.positionMs,
+                                        durationMs = player.durationMs,
+                                        hasPrevious = player.hasPrevious,
+                                        hasNext = player.hasNext,
+                                        fullscreen = watchFullscreen,
                                         listState = watchListState,
                                         onPlayPause = togglePlayPause,
+                                        onPrevious = { controller?.seekToPrevious() },
                                         onNext = { controller?.seekToNextMediaItem() },
+                                        onSeekFraction = { fraction ->
+                                            controller?.let { c ->
+                                                // Read at the moment of the seek,
+                                                // as the full player's scrubber
+                                                // does: a track change updates
+                                                // the item before the duration.
+                                                val duration = c.duration
+                                                if (duration > 0) {
+                                                    c.seekTo(
+                                                        (fraction * duration).toLong()
+                                                            .coerceIn(
+                                                                0L,
+                                                                (duration - SEEK_END_GUARD_MS)
+                                                                    .coerceAtLeast(0L),
+                                                            ),
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onFullscreenChange = { watchFullscreen = it },
                                         onAudioOnly = {
                                             MusicOnlyPlayback.audioOnlyFromWatch(
                                                 player.song?.videoId,
                                             )
+                                            watchFullscreen = false
                                             showWatchPage = false
                                         },
                                         onMore = openSongMenu,
@@ -4124,7 +4162,11 @@ private fun BitChordApp(
                                             }
                                         },
                                         onUpNextLongPress = openSongMenu,
-                                        contentPadding = listPadding,
+                                        contentPadding = if (watchFullscreen) {
+                                            PaddingValues(0.dp)
+                                        } else {
+                                            listPadding
+                                        },
                                     )
                                 } else VideoScreen(
                                     state = videoState,
@@ -4274,7 +4316,7 @@ private fun BitChordApp(
                                 (header * fadeRamp)).coerceIn(0f, 1f)
                         }
                     }
-                    if (reduceDynamicBlur || !glassActive || !progressiveBlur) {
+                    if (!watchFullscreen && (reduceDynamicBlur || !glassActive || !progressiveBlur)) {
                         BottomFadeScrim(
                             pageColor = chromePageColor,
                             modifier = Modifier
@@ -4282,7 +4324,7 @@ private fun BitChordApp(
                                 .rotate(180f)
                                 .graphicsLayer { alpha = topFadeAlpha },
                         )
-                    } else {
+                    } else if (!watchFullscreen) {
                         TopFadeBlur(
                             hazeState = hazeState,
                             pageColor = chromePageColor,
@@ -4292,7 +4334,7 @@ private fun BitChordApp(
                         )
                     }
 
-                    FrostedTopBar(
+                    if (!watchFullscreen) FrostedTopBar(
                         title = when (route) {
                             AppRoute.Spotify -> stringResource(R.string.spotify)
                             AppRoute.Downloads -> stringResource(R.string.downloads)
@@ -4640,7 +4682,7 @@ private fun BitChordApp(
                     )
 
                     // Drawn before the bars so their own glass reads on top of it.
-                    BottomFadeScrim(
+                    if (!watchFullscreen) BottomFadeScrim(
                         withMiniPlayer = player.song != null,
                         // Not the wash: by the foot of the screen the page has finished
                         // easing out of it and into this, so this is what is actually
@@ -4652,7 +4694,7 @@ private fun BitChordApp(
                     // Whichever bar is drawing reports its height here, for the
                     // guard to read at layout — never in composition, see the guard.
                     val floatingBarsHeight = remember { mutableIntStateOf(0) }
-                    FloatingBarsTapGuard(
+                    if (!watchFullscreen) FloatingBarsTapGuard(
                         barsHeight = { floatingBarsHeight.intValue },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
@@ -4666,6 +4708,7 @@ private fun BitChordApp(
                         showRadioPage = false
                         // Leaving for another tab keeps the watch picture
                         // playing in the mini player; only the page goes.
+                        watchFullscreen = false
                         showWatchPage = false
                         selectedTab = index
 
@@ -4709,7 +4752,7 @@ private fun BitChordApp(
                         }
                     }
                     val miniArtwork = rememberMiniAutoMixArtwork(player.song, player.queue, player.queueIndex)
-                    if (glassActive) Column(
+                    if (!watchFullscreen && glassActive) Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .widthIn(max = FLOATING_BAR_MAX_WIDTH)
@@ -4744,7 +4787,7 @@ private fun BitChordApp(
                             onActiveTabTap = onActiveTabTap,
                             autoMixArtwork = miniArtwork,
                         )
-                    } else Column(
+                    } else if (!watchFullscreen) Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             // Capped and centred rather than run to the page's edges

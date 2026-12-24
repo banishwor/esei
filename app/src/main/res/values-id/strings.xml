@@ -1777,4 +1777,6 @@
     <string name="video_mode">Video</string>
     <string name="playback_mode">Audio or video</string>
     <string name="playback_mode_subtitle">Audio plays the track without loading any video. Video shows the music video picture. The choice is remembered. For one song, use Watch video or Audio only in its menu.</string>
+    <string name="fullscreen">Layar penuh</string>
+    <string name="exit_fullscreen">Keluar dari layar penuh</string>
 </resources>
