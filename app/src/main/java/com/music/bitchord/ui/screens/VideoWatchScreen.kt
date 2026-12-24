@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -230,12 +231,7 @@ fun VideoWatchScreen(
                         )
                     }
 
-                    AnimatedVisibility(
-                        visible = controlsShown,
-                        enter = fadeIn(tween(200)),
-                        exit = fadeOut(tween(300)),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
+                    WatchControlsFade(visible = controlsShown) {
                         WatchControlsOverlay(
                             song = song,
                             isPlaying = isPlaying,
@@ -409,6 +405,27 @@ fun VideoWatchScreen(
 }
 
 /**
+ * Fades the controls in and out. Its own composable on purpose: the
+ * player Box sits inside a Column, and inside that ColumnScope the
+ * ColumnScope.AnimatedVisibility overload wins resolution and will
+ * not compile here.
+ */
+@Composable
+private fun WatchControlsFade(
+    visible: Boolean,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(200)),
+        exit = fadeOut(tween(300)),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        content()
+    }
+}
+
+/**
  * The controls over the picture: quality in the top corner, transport
  * in the middle, the seek bar and full screen along the bottom. The
  * same overlay inline and full screen, so nothing moves between them
@@ -503,7 +520,7 @@ private fun WatchControlsOverlay(
                     .size(64.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable(onClick = onPlayPause),
+                    .clickable(role = Role.Button, onClick = onPlayPause),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
