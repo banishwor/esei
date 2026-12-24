@@ -28,7 +28,10 @@ object SearchHistory {
     private const val MAX_ENTRIES = 20
 
     private lateinit var prefs: SharedPreferences
-    private val json = Json
+
+    // Unknown keys are ignored so a field added by a newer build (count, for
+    // one) does not make the whole stored list unreadable to an older one.
+    private val json = Json { ignoreUnknownKeys = true }
     private val serializer = ListSerializer(SearchHistoryEntity.serializer())
     private val addonSerializer = ListSerializer(String.serializer())
 
@@ -86,11 +89,45 @@ object SearchHistory {
 
     /**
      * Records [entity], or moves it back to the top if it's already there.
-     * Matching is by id so re-tapping an existing entity updates its timestamp.
+     * Matching is by id so re-tapping an existing entity updates its timestamp
+     * and adds one to its [SearchHistoryEntity.count].
      */
     fun record(entity: SearchHistoryEntity) {
-        val deduped = _recent.value.filterNot { it.id.equals(entity.id, ignoreCase = true) }
-        save((listOf(entity) + deduped).take(MAX_ENTRIES))
+        save(recorded(_recent.value, entity))
+    }
+
+    /** [current] with [entity] recorded at the top, its count carried over and bumped. */
+    internal fun recorded(
+        current: List<SearchHistoryEntity>,
+        entity: SearchHistoryEntity,
+    ): List<SearchHistoryEntity> {
+        val existing = current.firstOrNull { it.id.equals(entity.id, ignoreCase = true) }
+        val counted = entity.copy(
+            count = if (existing != null) existing.count + 1 else entity.count.coerceAtLeast(1),
+        )
+        val deduped = current.filterNot { it.id.equals(entity.id, ignoreCase = true) }
+        return (listOf(counted) + deduped).take(MAX_ENTRIES)
+    }
+
+    /**
+     * The [limit] most-searched entities, most tapped first; ties go to the
+     * most recently tapped. Counts only accumulate from the build that added
+     * [SearchHistoryEntity.count], so early on this is close to recency.
+     */
+    fun mostSearched(limit: Int = 5): List<SearchHistoryEntity> =
+        mostSearched(_recent.value, limit)
+
+    internal fun mostSearched(
+        current: List<SearchHistoryEntity>,
+        limit: Int,
+    ): List<SearchHistoryEntity> {
+        if (limit <= 0) return emptyList()
+        return current
+            .sortedWith(
+                compareByDescending<SearchHistoryEntity> { it.count }
+                    .thenByDescending { it.timestamp },
+            )
+            .take(limit)
     }
 
     fun remove(id: String) {
