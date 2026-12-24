@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,6 +50,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -152,8 +155,11 @@ fun VideoWatchScreen(
     // Bumped by every touch on the controls, so the idle timer starts over.
     var touches by remember { mutableIntStateOf(0) }
     var showQuality by remember { mutableStateOf(false) }
-    LaunchedEffect(controlsShown, isPlaying, touches) {
-        if (controlsShown && isPlaying) {
+    // A finger held on the seek bar, even perfectly still, keeps the
+    // controls up: the idle timer only runs once the scrub ends.
+    var scrubbing by remember { mutableStateOf(false) }
+    LaunchedEffect(controlsShown, isPlaying, touches, scrubbing) {
+        if (controlsShown && isPlaying && !scrubbing) {
             delay(WATCH_CONTROLS_IDLE_MS)
             controlsShown = false
         }
@@ -256,6 +262,12 @@ fun VideoWatchScreen(
                                 if (fullscreen) exitFullscreen() else enterFullscreen()
                             },
                             onTouched = { touches++ },
+                            onScrubbingChange = { active ->
+                                scrubbing = active
+                                // Release restarts the idle timer from
+                                // the moment the finger lifts.
+                                if (!active) touches++
+                            },
                         )
                     }
                 }
@@ -451,6 +463,7 @@ private fun WatchControlsOverlay(
     onOpenQuality: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onTouched: () -> Unit,
+    onScrubbingChange: (Boolean) -> Unit,
 ) {
     // While the thumb is held the bar follows the finger, not the
     // polled position; the seek lands when it is let go.
@@ -461,6 +474,16 @@ private fun WatchControlsOverlay(
         0f
     }
     val shownFraction = scrubFraction ?: playedFraction
+    // Press or drag on the slider means a scrub is in progress, even
+    // when the finger holds still and the value stops changing.
+    val sliderInteraction = remember { MutableInteractionSource() }
+    val sliderPressed by sliderInteraction.collectIsPressedAsState()
+    val sliderDragged by sliderInteraction.collectIsDraggedAsState()
+    val scrubbing = sliderPressed || sliderDragged
+    LaunchedEffect(scrubbing) { onScrubbingChange(scrubbing) }
+    DisposableEffect(Unit) {
+        onDispose { onScrubbingChange(false) }
+    }
 
     Box(
         Modifier
@@ -564,6 +587,7 @@ private fun WatchControlsOverlay(
                     scrubFraction = null
                 },
                 enabled = durationMs > 0L,
+                interactionSource = sliderInteraction,
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
                     activeTrackColor = Color.White,
