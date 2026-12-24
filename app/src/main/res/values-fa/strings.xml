@@ -721,6 +721,8 @@
     <string name="signed_in_as">وارد شده با نام %1$s</string>
     <string name="signing_in">در حال ورود…</string>
     <string name="sleep_timer">زمان‌سنج خواب</string>
+    <string name="playback_speed">سرعت پخش</string>
+    <string name="playback_speed_subtitle">برای صدا و ویدیو اعمال می‌شود</string>
     <string name="sleep_timer_custom">سفارشی</string>
     <string name="start_sleep_timer">شروع زمان‌سنج</string>
     <string name="sleep_timer_fade_out">محو تدریجی صدا پیش از توقف</string>

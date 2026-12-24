@@ -469,6 +469,8 @@
     <string name="signed_in_as">已登录为 %1$s</string>
     <string name="signing_in">正在登录…</string>
     <string name="sleep_timer">睡眠定时器</string>
+    <string name="playback_speed">播放速度</string>
+    <string name="playback_speed_subtitle">适用于音频和视频</string>
     <string name="sleep_timer_custom">自定义</string>
     <string name="start_sleep_timer">开始计时</string>
     <string name="sources_no_lossless">已启用的来源均无法提供无损音频。添加自定义模块即可播放可用的无损文件，而无需转码。</string>

@@ -2,6 +2,7 @@ package com.music.bitchord.data.settings
 
 import com.music.bitchord.data.model.HomeLayout
 import com.music.bitchord.data.webdav.update
+import com.music.bitchord.ui.components.PlaybackSpeeds
 import com.music.bitchord.ui.components.VideoThumbnails
 import com.music.bitchord.ui.haptics.HapticsSettings
 import android.content.Context
@@ -1286,7 +1287,7 @@ object AppSettings {
         equalizerBalance.value = prefs.getFloat(KEY_EQ_BALANCE, 0f).coerceIn(-1f, 1f)
         equalizerBands.value = readEqualizerBands()
         equalizerPreset.value = EqualizerPreset.matching(equalizerBands.value)
-        playbackSpeed.value = prefs.getFloat(KEY_SPEED, 1.0f)
+        playbackSpeed.value = PlaybackSpeeds.clamp(prefs.getFloat(KEY_SPEED, 1.0f))
         karaokeMix.value = com.music.bitchord.ui.player.KaraokeMix(
             vocals = prefs.getFloat(KEY_KARAOKE_LEVEL, 0.2f).coerceIn(0f, 1f),
             drums = prefs.getFloat(KEY_KARAOKE_DRUMS, 1f).coerceIn(0f, 1f),
@@ -1783,8 +1784,9 @@ object AppSettings {
     }
 
     fun setPlaybackSpeed(value: Float) {
-        playbackSpeed.value = value
-        prefs.edit().putFloat(KEY_SPEED, value).apply()
+        val clamped = PlaybackSpeeds.clamp(value)
+        playbackSpeed.value = clamped
+        prefs.edit().putFloat(KEY_SPEED, clamped).apply()
     }
 
     fun setShowNerdStats(value: Boolean) {

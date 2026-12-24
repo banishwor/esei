@@ -5168,6 +5168,11 @@ private fun BitChordApp(
                 // looked up as the menu opens — see `needsLinks` above.
                 resolvingLinks = if (fromPlayer && !fromQueue) linksLoading else needsLinks && menuLinksLoading,
                 showSleepTimer = fromPlayer && !fromQueue,
+                // Speed is the playing track's rate, so it is offered wherever
+                // the menu is opened on that track: the player's own menu, and
+                // the watch page's More, which opens this menu as a page menu.
+                showPlaybackSpeed = !fromQueue &&
+                    (fromPlayer || song.videoId == player.song?.videoId),
                 // Offered for every playing track with a YouTube upload
                 // behind it, not only for one an upgrade visibly swapped:
                 // a source ranked above YouTube can be playing its own
