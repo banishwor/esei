@@ -4,8 +4,10 @@ import com.music.bitchord.data.model.ArtistRef
 import com.music.bitchord.data.model.PlaybackSourceType
 import com.music.bitchord.data.model.QueueTier
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.isVideoTabOrigin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MusicOnlyConversionTest {
@@ -46,6 +48,18 @@ class MusicOnlyConversionTest {
         assertEquals("Playlist", converted.playbackSource)
         assertEquals(PlaybackSourceType.BROWSE, converted.playbackSourceType)
         assertEquals("PL1", converted.playbackSourceId)
+    }
+
+    @Test
+    fun convertedRowKeepsTheVideoTabOrigin() {
+        // Phase 1D: converting a watched video to its catalogue audio
+        // must not become an auto-save loophole — the origin marker
+        // follows the converted row.
+        val watched = video.copy(playbackSourceType = PlaybackSourceType.VIDEO)
+        val converted = audio.asMusicOnlyOf(watched)
+
+        assertEquals(PlaybackSourceType.VIDEO, converted.playbackSourceType)
+        assertTrue(converted.isVideoTabOrigin)
     }
 
     /**

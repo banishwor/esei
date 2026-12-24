@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.durationMillis
+import com.music.bitchord.data.model.isVideoTabOrigin
 import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,7 +43,15 @@ import kotlin.math.min
  * it). Length rules out a second kind: a track known to run past
  * [AUTO_SAVE_MAX_DURATION_MS], or with no end at all — a live stream —
  * never becomes a candidate either, though the listener can still download
- * it by hand. Downloads run on Wi-Fi and mobile data alike, so a track is
+ * it by hand. A third kind is out of reach by origin (Phase 1D): a play
+ * started on the Video tab ([isVideoTabOrigin]) never auto-saves and
+ * never banks listening toward a later save either — totals are keyed
+ * by track alone, so banking Video listening would let 40% watched
+ * there plus 20% heard from Search cross half and save a track the
+ * Video rule says must not be saved by watching. The same upload
+ * reached from Search or Home is an ordinary candidate, and the manual
+ * download button is untouched everywhere. Downloads run on Wi-Fi and
+ * mobile data alike, so a track is
  * saved on the connection it crossed the line on; the gate consulted in
  * [maybeSave] stays only as the download queue's own safety net.
  */
@@ -103,7 +112,13 @@ object AutoSave {
     fun onSample(context: Context, song: Song, durationMs: Long) {
         ensureLoaded(context)
         val now = System.currentTimeMillis()
-        if (song.videoId != currentId) {
+        // Origin is part of the session's identity, not just the track:
+        // the same upload replayed from Search straight after the Video
+        // tab (or the reverse) is a new sitting for banking purposes,
+        // even though the id never changed under the sampler.
+        if (song.videoId != currentId ||
+            song.isVideoTabOrigin != (currentSong?.isVideoTabOrigin == true)
+        ) {
             commitSession()
             currentId = song.videoId
             currentSong = song
@@ -158,7 +173,7 @@ object AutoSave {
     private fun publishProgress() {
         val song = currentSong
         val id = currentId
-        if (song == null || id == null || song.localUri != null) {
+        if (song == null || id == null || song.localUri != null || song.isVideoTabOrigin) {
             _progress.value = null
             return
         }
@@ -182,6 +197,9 @@ object AutoSave {
     private fun commitSession() {
         val id = currentId ?: return
         if (sessionMs <= 0L) return
+        // Video-tab listening is not banked (see the class doc): the
+        // sitting is discarded, totals and durations untouched.
+        if (currentSong?.isVideoTabOrigin == true) return
         val length = currentDurationMs.takeIf { it > 0 } ?: durations[id] ?: 0L
         val contribution = if (length > 0) min(sessionMs, length) else sessionMs
         totals[id] = (totals[id] ?: 0L) + contribution
@@ -196,6 +214,9 @@ object AutoSave {
         // The listener's own files are already saved in every sense that
         // matters here.
         if (song.localUri != null) return
+        // Watched on the Video tab: never a candidate, however much of
+        // it was heard there or banked from elsewhere before.
+        if (song.isVideoTabOrigin) return
         // Too long, or no end at all: never a candidate. The download
         // button stays theirs to tap for it.
         if (lengthExcluded()) return

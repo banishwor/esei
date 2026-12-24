@@ -433,6 +433,8 @@ enum class BrowseType { ALBUM, ARTIST, PLAYLIST, OTHER }
 /** A queue-level origin shown above Now Playing, in the style of Spotify. */
 enum class PlaybackSourceType {
     HOME,
+    /** The Video tab's feed/watch page (Phase 1D: never auto-saves). */
+    VIDEO,
     SEARCH,
     HISTORY,
     REPLAY,
@@ -441,6 +443,18 @@ enum class PlaybackSourceType {
     SHARED_LINK,
     QUEUE,
 }
+
+/**
+ * Whether this play started on the Video tab. This is the Phase 1D
+ * origin marker: it rides [Song.playbackSourceType], so it already
+ * survives the MediaItem extras round-trip, queue persistence,
+ * AutoPlay inheritance from the seed and music-only conversion —
+ * every one of those copies the source type. It is deliberately not
+ * [Song.isVideo] (a video reached from Search/Home still auto-saves)
+ * and not [Song.isVideoOrigin] (same problem, one step removed).
+ */
+val Song.isVideoTabOrigin: Boolean
+    get() = playbackSourceType == PlaybackSourceType.VIDEO
 
 /** A non-track search result: album, artist or playlist. */
 data class BrowseItem(
