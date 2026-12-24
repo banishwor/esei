@@ -3030,6 +3030,10 @@ private fun BitChordApp(
                         navigator.push(AppRoute.Replay)
                     }
                     PlaybackSourceType.EXPLORE -> selectedTab = TAB_EXPLORE
+                    PlaybackSourceType.VIDEO -> {
+                        viewModel.closeMoodGenre()
+                        selectedTab = TAB_VIDEO
+                    }
                     PlaybackSourceType.SHARED_LINK -> {
                         val id = sourceId ?: return@openSource
                         context.startActivity(
@@ -4148,7 +4152,7 @@ private fun BitChordApp(
                                                 watch.second,
                                                 QueueSource(
                                                     shelfTitle,
-                                                    PlaybackSourceType.HOME,
+                                                    PlaybackSourceType.VIDEO,
                                                     MusicOnlyPlayback.WATCH_SOURCE_ID,
                                                 ),
                                             )
@@ -4156,7 +4160,7 @@ private fun BitChordApp(
                                             shelfSong(item)?.let { song ->
                                                 playRadio(
                                                     song,
-                                                    QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                                                    QueueSource(shelfTitle, PlaybackSourceType.VIDEO),
                                                 )
                                             }
                                         }
