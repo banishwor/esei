@@ -6,6 +6,16 @@
 # the same word never wins over the tab), and saves one PNG per tab plus a
 # font_scale 1.3 pass over Home and Explore.
 #
+# On Explore it also taps the Radio card (top-most "Radio" node above the
+# bottom bar, so the still-present Radio tab never wins over the card),
+# asserts the pushed page's Back control appeared, shoots the page, then
+# taps Back and asserts Explore returned; normal and font130. The card shot is
+# mandatory once the Video tab exists (Phase 1A tab swap: Radio then lives
+# only on Explore, so a missing card is a regression); while the Radio tab
+# is still present and no card is found the shot is skipped, so this walk
+# can land on main before the Radio card itself does and starts proving
+# the pushed page as soon as the card branch updates from main.
+#
 # The tab set accepts Radio (today) or Video (Phase 1A onwards), so this
 # gate survives the tab swap without an edit; Home, Explore, Library and
 # Search are always required. A missing required tab, or a blank-looking
@@ -83,28 +93,36 @@ dump() {
     return 1
 }
 
-# Prints "x y" for the bottom-most node whose text or content-desc is $1.
+# Prints "x y" for a node whose text or content-desc is $1. Default is the
+# bottom-most match (bottom-bar tabs); mode "top" is the top-most match
+# whose centre sits above the bottom 15% of the screen, so a card in the
+# page body wins over a same-labelled bottom-bar tab.
 tap_point() {
-    python3 - "$OUT/.dump.xml" "$1" <<'PY'
+    python3 - "$OUT/.dump.xml" "$1" "${2:-bottom}" <<'PY'
 import re
 import sys
 import xml.etree.ElementTree as ET
 
-path, label = sys.argv[1], sys.argv[2]
-best = None
+path, label, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 try:
     root = ET.parse(path)
 except ET.ParseError:
     sys.exit(1)
+nodes = []
+height = 0
 for node in root.iter("node"):
-    if label not in (node.get("text"), node.get("content-desc")):
-        continue
     match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
     if not match:
         continue
     x1, y1, x2, y2 = map(int, match.groups())
-    if best is None or y1 > best[1]:
-        best = ((x1 + x2) // 2, y1, (y1 + y2) // 2)
+    height = max(height, y2)
+    if label in (node.get("text"), node.get("content-desc")):
+        nodes.append(((x1 + x2) // 2, y1, (y1 + y2) // 2))
+if mode == "top":
+    nodes = [n for n in nodes if height and n[2] < height * 0.85]
+    best = min(nodes, key=lambda n: n[1], default=None)
+else:
+    best = max(nodes, key=lambda n: n[1], default=None)
 if best is None:
     sys.exit(1)
 print(best[0], best[2])
@@ -114,11 +132,47 @@ PY
 tap_label() {
     local point
     dump || return 1
-    point="$(tap_point "$1")" || return 1
+    point="$(tap_point "$1" "${2:-bottom}")" || return 1
     # shellcheck disable=SC2086
     adb shell input tap $point
     sleep 4
     return 0
+}
+
+# From Explore: tap the Radio card and shoot the pushed Radio page as $1.
+# Mandatory once the Video tab exists; skipped (logged, not failed) while
+# the Radio tab is still present and no card is on Explore yet.
+#
+# A tap alone is not proof the page opened: a no-op tap would shoot Explore
+# again and pass the PNG-size gate. The pushed page is the only Explore
+# state carrying a Back control (the top bar offers onBack only there), so
+# assert Back appears after the card tap, then tap it and assert Explore
+# (card present, Back gone) is back. Either assertion failing fails the
+# run; the shot is still taken so the artifact shows what was on screen.
+radio_page_shot() {
+    dump || { failures+=("$1: UI dump failed on Explore"); return; }
+    if tap_point "Radio" top >/dev/null; then
+        if tap_point "Back" top >/dev/null; then
+            failures+=("$1: Back control already on Explore before card tap")
+        fi
+        tap_label "Radio" top || { failures+=("$1: Radio card tap failed"); return; }
+        sleep 4
+        shot "$1"
+        dump || { failures+=("$1: UI dump failed after Radio card tap"); return; }
+        if ! tap_point "Back" top >/dev/null; then
+            failures+=("$1: Radio card tap did not open pushed Radio page (no Back control)")
+            return
+        fi
+        tap_label "Back" top || { failures+=("$1: Back tap failed on pushed Radio page"); return; }
+        dump || { failures+=("$1: UI dump failed after Back tap"); return; }
+        if tap_point "Back" top >/dev/null || ! tap_point "Radio" top >/dev/null; then
+            failures+=("$1: Back did not return to Explore")
+        fi
+    elif tap_point "Video" >/dev/null; then
+        failures+=("$1: Video tab present but no Radio card on Explore")
+    else
+        echo "skip: $1 (no Radio card on Explore yet, Radio tab still present)"
+    fi
 }
 
 shot() {
@@ -161,6 +215,11 @@ for tab in Home Explore Video Radio Library Search; do
     if tap_label "$tab"; then
         shot "tab-${tab,,}"
         found+=("$tab")
+        # Pushed Radio page proof, straight off the Explore card shot;
+        # the next tab tap clears the pushed page again.
+        if [ "$tab" = "Explore" ]; then
+            radio_page_shot "radio-page"
+        fi
     else
         echo "tab not found: $tab"
     fi
@@ -182,7 +241,12 @@ adb shell settings put system font_scale 1.3
 launch
 dismiss_first_run
 if tap_label "Home"; then shot "home-font130"; else failures+=("font130: Home not found"); fi
-if tap_label "Explore"; then shot "explore-font130"; else failures+=("font130: Explore not found"); fi
+if tap_label "Explore"; then
+    shot "explore-font130"
+    radio_page_shot "radio-page-font130"
+else
+    failures+=("font130: Explore not found")
+fi
 adb shell settings put system font_scale 1.0
 
 rm -f "$OUT/.dump.xml"
