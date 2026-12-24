@@ -4,11 +4,53 @@
 # "watch-fixture:" evidence survives even if the guest dies (the PR #9
 # lesson: a logcat dumped afterwards only says "waiting for device").
 #
-# Usage: tools/watch-fixture/run-proof.sh [output-dir]
+# Usage:
+#   tools/watch-fixture/run-proof.sh [output-dir] [app-apk test-apk]
+#
+# With both APKs (the CI route) nothing is built here: the workflow builds
+# app + test APKs and stops the Gradle/Kotlin daemons BEFORE booting the
+# emulator, so no build daemon holds runner memory beside the guest
+# (Lucy's isolation flag on PR #12). This script then only installs,
+# instruments, pulls the screenshot, and uninstalls — in that order,
+# because connectedDevDebugAndroidTest uninstalls the app (and its
+# external-files screenshot) before a post-run pull can reach it, which
+# is why the first PASS artifact had the log line but no PNG.
+# Without APKs it falls back to connectedDevDebugAndroidTest for local
+# use, with that same screenshot caveat.
+#
+# Every run writes watch-fixture-summary.txt with one category, so a
+# failure is read by kind, not as a blanket fixture failure:
+#   pass / fixture-fail / install-fail / guest-died / runner-fail /
+#   runner-timeout /
+#   build-or-connected-fail (local fallback only; CI compile fails in its
+#   own step before the emulator boots and never reaches this script)
+# fixture-fail is reserved for the test's explicit first-frame/decoder
+# assertion (classify-verdict.sh, mock-tested by
+# test-classify-verdict.sh); runner startup/crash is runner-fail,
+# timeout (124) is runner-timeout — neither proves anything about decode.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 OUT="${1:-watch-fixture-proof}"
+APP_APK="${2:-}"
+TEST_APK="${3:-}"
 mkdir -p "$OUT"
+SUMMARY="$OUT/watch-fixture-summary.txt"
+
+category="runner-fail"
+status=1
+finish() {
+    {
+        echo "category=$category"
+        echo "exit=$status"
+        if [ -s "$OUT/watch-fixture-proof.png" ]; then
+            echo "screenshot=watch-fixture-proof.png ($(stat -c%s "$OUT/watch-fixture-proof.png" 2>/dev/null || echo '?') bytes)"
+        else
+            echo "screenshot=missing (log line is the proof; PNG is eyeball evidence only)"
+        fi
+    } >"$SUMMARY"
+    cat "$SUMMARY"
+    exit "$status"
+}
 
 adb wait-for-device
 adb logcat -c >/dev/null 2>&1 || true
@@ -16,16 +58,63 @@ timeout 600 adb logcat -v time >"$OUT/watch-fixture-logcat.txt" 2>&1 &
 logcat_pid=$!
 trap 'kill "$logcat_pid" >/dev/null 2>&1 || true' EXIT
 
-./gradlew connectedDevDebugAndroidTest \
-    -Pandroid.testInstrumentationRunnerArguments.class=com.music.bitchord.WatchFixtureProofTest
-status=$?
+if [ -n "$APP_APK" ] && [ -n "$TEST_APK" ]; then
+    echo "Installing prebuilt APKs (no build in this step):"
+    echo "  app:  $APP_APK"
+    echo "  test: $TEST_APK"
+    if ! adb install -r "$APP_APK" >"$OUT/watch-fixture-install.txt" 2>&1 \
+        || ! adb install -r "$TEST_APK" >>"$OUT/watch-fixture-install.txt" 2>&1; then
+        category="install-fail"
+        status=1
+        cat "$OUT/watch-fixture-install.txt"
+        sleep 2; kill "$logcat_pid" >/dev/null 2>&1 || true; trap - EXIT
+        finish
+    fi
+
+    # am instrument exits 0 even when a test fails, so the verdict is
+    # parsed from its output, never from its exit code alone.
+    timeout 240 adb shell am instrument -w \
+        -e class com.music.bitchord.WatchFixtureProofTest \
+        com.dev.bitchord.test/androidx.test.runner.AndroidJUnitRunner \
+        >"$OUT/watch-fixture-instrument.txt" 2>&1
+    instrument_status=$?
+    cat "$OUT/watch-fixture-instrument.txt"
+    # Capture guest state before pull/uninstall attempts muddy it.
+    device_state="$(adb get-state 2>/dev/null || echo gone)"
+
+    # Pull the still BEFORE uninstalling: uninstall deletes the app's
+    # external-files dir the screenshot lives in.
+    adb pull /sdcard/Android/data/com.dev.bitchord/files/Pictures/watch-fixture-proof.png \
+        "$OUT/watch-fixture-proof.png" >/dev/null 2>&1 || true
+    adb uninstall com.dev.bitchord.test >/dev/null 2>&1 || true
+    adb uninstall com.dev.bitchord >/dev/null 2>&1 || true
+
+    category="$(tools/watch-fixture/classify-verdict.sh \
+        "$OUT/watch-fixture-instrument.txt" "$device_state" "$instrument_status")"
+    if [ "$category" = "pass" ]; then
+        status=0
+    else
+        status=1
+        echo "am instrument exit=$instrument_status device=$device_state category=$category"
+    fi
+else
+    ./gradlew connectedDevDebugAndroidTest \
+        -Pandroid.testInstrumentationRunnerArguments.class=com.music.bitchord.WatchFixtureProofTest
+    status=$?
+    if [ "$status" -eq 0 ]; then
+        category="pass"
+    else
+        category="build-or-connected-fail"
+    fi
+    # Best effort only: the connected task may already have uninstalled
+    # the app and its screenshot (the CI route above avoids this).
+    adb pull /sdcard/Android/data/com.dev.bitchord/files/Pictures/watch-fixture-proof.png \
+        "$OUT/watch-fixture-proof.png" >/dev/null 2>&1 || true
+fi
 
 sleep 2
 kill "$logcat_pid" >/dev/null 2>&1 || true
 trap - EXIT
 echo "--- watch-fixture evidence lines ---"
 grep -E "watch-fixture:" "$OUT/watch-fixture-logcat.txt" || echo "(none — guest may have died before logging)"
-# Pull the still if the test got far enough to take one.
-adb pull /sdcard/Android/data/com.dev.bitchord/files/Pictures/watch-fixture-proof.png \
-    "$OUT/watch-fixture-proof.png" >/dev/null 2>&1 || true
-exit "$status"
+finish

@@ -123,35 +123,47 @@ class WatchFixtureProofTest {
             Log.i(TAG, "watch-fixture: playing local fixture, no resolve, no network")
         }
 
-        val rendered = firstFrame.await(30, TimeUnit.SECONDS)
-        assertTrue(
-            "no first frame within 30s (error=${playerError.get()}, " +
-                "decoder=${videoSize.get()?.width}x${videoSize.get()?.height})",
-            rendered && playerError.get() == null,
-        )
-        assertEquals(320, videoSize.get()?.width)
-        assertEquals(180, videoSize.get()?.height)
+        try {
+            val rendered = firstFrame.await(30, TimeUnit.SECONDS)
 
-        // Let a few frames land, then keep a still as evidence. A screenshot
-        // alone is not the proof (the latch above is); this is for eyeballs.
-        Thread.sleep(1_000)
-        val shot = instrumentation.uiAutomation.takeScreenshot()
-        if (shot != null) {
-            val dir = target.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-            val out = File(dir, "watch-fixture-proof.png")
-            FileOutputStream(out).use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            Log.i(TAG, "watch-fixture: screenshot ${out.path} (${out.length()} bytes)")
-        } else {
-            Log.w(TAG, "watch-fixture: screenshot unavailable, first-frame latch still counts")
-        }
+            // Screenshot before the asserts, so a fixture failure still
+            // leaves a still of what was (not) on screen. A screenshot
+            // alone is not the proof (the latch above is); eyeballs only.
+            Thread.sleep(1_000)
+            val shot = instrumentation.uiAutomation.takeScreenshot()
+            if (shot != null) {
+                val dir = target.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+                val out = File(dir, "watch-fixture-proof.png")
+                FileOutputStream(out).use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                Log.i(TAG, "watch-fixture: screenshot ${out.path} (${out.length()} bytes)")
+            } else {
+                Log.w(TAG, "watch-fixture: screenshot unavailable, first-frame latch still counts")
+            }
 
-        instrumentation.runOnMainSync {
-            player.stop()
-            player.release()
-            (textureView.parent as? ViewGroup)?.removeView(textureView)
+            // watch-fixture-assert: is the explicit marker
+            // classify-verdict.sh reserves fixture-fail for — only
+            // these first-frame/decoder asserts may carry it, so a
+            // runner/setup failure is never read as a decode failure.
+            assertTrue(
+                "watch-fixture-assert: no first frame within 30s " +
+                    "(error=${playerError.get()}, " +
+                    "decoder=${videoSize.get()?.width}x${videoSize.get()?.height})",
+                rendered && playerError.get() == null,
+            )
+            assertEquals("watch-fixture-assert: decoder width", 320, videoSize.get()?.width)
+            assertEquals("watch-fixture-assert: decoder height", 180, videoSize.get()?.height)
+            Log.i(TAG, "watch-fixture: PASS first frame rendered from local fixture")
+        } finally {
+            // Release even when an assert throws (Friday's caveat on
+            // PR #12): a leaked player/surface would poison any test
+            // sharing this process and hold the guest's decoder.
+            instrumentation.runOnMainSync {
+                player.stop()
+                player.release()
+                (textureView.parent as? ViewGroup)?.removeView(textureView)
+            }
+            activity.finish()
         }
-        activity.finish()
-        Log.i(TAG, "watch-fixture: PASS first frame rendered from local fixture")
     }
 
     private companion object {
