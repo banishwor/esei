@@ -7,8 +7,9 @@
 # font_scale 1.3 pass over Home and Explore.
 #
 # On Explore it also taps the Radio card (top-most "Radio" node above the
-# bottom bar, so the still-present Radio tab never wins over the card) and
-# shoots the pushed Radio page, normal and font130. The card shot is
+# bottom bar, so the still-present Radio tab never wins over the card),
+# asserts the pushed page's Back control appeared, shoots the page, then
+# taps Back and asserts Explore returned; normal and font130. The card shot is
 # mandatory once the Video tab exists (Phase 1A tab swap: Radio then lives
 # only on Explore, so a missing card is a regression); while the Radio tab
 # is still present and no card is found the shot is skipped, so this walk
@@ -141,12 +142,32 @@ tap_label() {
 # From Explore: tap the Radio card and shoot the pushed Radio page as $1.
 # Mandatory once the Video tab exists; skipped (logged, not failed) while
 # the Radio tab is still present and no card is on Explore yet.
+#
+# A tap alone is not proof the page opened: a no-op tap would shoot Explore
+# again and pass the PNG-size gate. The pushed page is the only Explore
+# state carrying a Back control (the top bar offers onBack only there), so
+# assert Back appears after the card tap, then tap it and assert Explore
+# (card present, Back gone) is back. Either assertion failing fails the
+# run; the shot is still taken so the artifact shows what was on screen.
 radio_page_shot() {
     dump || { failures+=("$1: UI dump failed on Explore"); return; }
     if tap_point "Radio" top >/dev/null; then
+        if tap_point "Back" top >/dev/null; then
+            failures+=("$1: Back control already on Explore before card tap")
+        fi
         tap_label "Radio" top || { failures+=("$1: Radio card tap failed"); return; }
         sleep 4
         shot "$1"
+        dump || { failures+=("$1: UI dump failed after Radio card tap"); return; }
+        if ! tap_point "Back" top >/dev/null; then
+            failures+=("$1: Radio card tap did not open pushed Radio page (no Back control)")
+            return
+        fi
+        tap_label "Back" top || { failures+=("$1: Back tap failed on pushed Radio page"); return; }
+        dump || { failures+=("$1: UI dump failed after Back tap"); return; }
+        if tap_point "Back" top >/dev/null || ! tap_point "Radio" top >/dev/null; then
+            failures+=("$1: Back did not return to Explore")
+        fi
     elif tap_point "Video" >/dev/null; then
         failures+=("$1: Video tab present but no Radio card on Explore")
     else
