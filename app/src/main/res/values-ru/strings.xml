@@ -502,6 +502,8 @@
     <string name="signed_in_as">Вход выполнен как %1$s</string>
     <string name="signing_in">Выполняется вход…</string>
     <string name="sleep_timer">Таймер сна</string>
+    <string name="playback_speed">Скорость воспроизведения</string>
+    <string name="playback_speed_subtitle">Применяется к аудио и видео</string>
     <string name="sleep_timer_custom">Свой</string>
     <string name="start_sleep_timer">Запустить таймер</string>
     <string name="sources_no_lossless">Ни один включённый источник не может предоставить аудио без потерь. Добавьте пользовательский модуль, чтобы воспроизводить доступные файлы без потерь без перекодирования.</string>

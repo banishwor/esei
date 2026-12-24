@@ -445,6 +445,8 @@
     <string name="signed_in_as">Zalogowano jako %1$s</string>
     <string name="signing_in">Logowanie…</string>
     <string name="sleep_timer">Wyłącznik czasowy</string>
+    <string name="playback_speed">Szybkość odtwarzania</string>
+    <string name="playback_speed_subtitle">Dotyczy audio i wideo</string>
     <string name="sleep_timer_custom">Własny</string>
     <string name="start_sleep_timer">Uruchom minutnik</string>
     <string name="sources_no_lossless">Żadne włączone źródło nie może dostarczyć bezstratnego dźwięku. Dodaj moduł niestandardowy, aby odtwarzać dostępne pliki bezstratne bez transkodowania.</string>

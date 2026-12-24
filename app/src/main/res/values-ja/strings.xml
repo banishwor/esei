@@ -469,6 +469,8 @@
     <string name="signed_in_as">%1$sとしてログイン済み</string>
     <string name="signing_in">ログイン中…</string>
     <string name="sleep_timer">スリープタイマー</string>
+    <string name="playback_speed">再生速度</string>
+    <string name="playback_speed_subtitle">オーディオと動画に適用されます</string>
     <string name="sleep_timer_custom">カスタム</string>
     <string name="start_sleep_timer">タイマーを開始</string>
     <string name="sources_no_lossless">有効なソースの中にロスレスオーディオを提供できるものがありません。トランスコードなしでロスレスファイルを再生するにはカスタムモジュールを追加してください。</string>

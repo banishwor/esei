@@ -93,8 +93,10 @@ import java.util.Locale
  * Like and Add to playlist against the device's own playlists (see
  * [com.music.bitchord.data.OfflinePlaylists]), signed in or not.
  *
- * [showSleepTimer] and [onShare] are the player's extras: a sleep timer isn't a
- * property of some row in a list, so it only appears where it means something.
+ * [showSleepTimer], [showPlaybackSpeed] and [onShare] are the player's extras:
+ * a sleep timer isn't a property of some row in a list, so it only appears
+ * where it means something. Playback speed likewise — it is the playing
+ * track's rate, audio and picture together, not a property of a listed song.
  *
  * [onDownload] is only the *start* of a download — cancelling one and deleting
  * a saved file are answered here, because neither needs anything the caller
@@ -144,6 +146,8 @@ fun SongActionsMenu(
      */
     onRemoveFromHistory: (() -> Unit)? = null,
     showSleepTimer: Boolean = false,
+    /** The playing track's rate picker — true only for that track's menu. */
+    showPlaybackSpeed: Boolean = false,
     /**
      * Sends the playing track back to YouTube's own upload, and keeps it there.
      * Offered for any player item that has one behind it — a substituted copy
@@ -209,6 +213,7 @@ fun SongActionsMenu(
 ) {
     var showingSongInfo by remember(song.videoId) { mutableStateOf(false) }
     var pickingSleepTimer by remember { mutableStateOf(false) }
+    var pickingPlaybackSpeed by remember { mutableStateOf(false) }
     // A menu has no pages to swap, so Song Info opens as a dialog.
     if (showingSongInfo) SongInfoDialog(song) { showingSongInfo = false }
     // Neutral rather than the sleeve's colours: the panel floats over the page
@@ -426,7 +431,9 @@ fun SongActionsMenu(
 
         // The player's own: about the track playing right now rather than
         // about the song as a thing in a library.
-        if (showSleepTimer || onLyricsOffset != null || onAutomixOverview != null || onCopyLog != null) {
+        if (showSleepTimer || showPlaybackSpeed || onLyricsOffset != null ||
+            onAutomixOverview != null || onCopyLog != null
+        ) {
             if (startsGroup()) IosMenuSeparator()
             if (showSleepTimer) {
                 ActionRow(
@@ -435,6 +442,18 @@ fun SongActionsMenu(
                     value = sleepTimerStatus(),
                     accent = palette.accent,
                 ) { pickingSleepTimer = true }
+            }
+            if (showPlaybackSpeed) {
+                // The rate names itself on the row only when it isn't the
+                // recording as made, as the sleep timer only speaks when armed.
+                val speed by AppSettings.playbackSpeed.collectAsStateWithLifecycle()
+                ActionRow(
+                    icon = SfIcons.Performance,
+                    label = stringResource(R.string.playback_speed),
+                    value = PlaybackSpeeds.format(speed)
+                        .takeUnless { PlaybackSpeeds.isNormal(speed) },
+                    accent = palette.accent,
+                ) { pickingPlaybackSpeed = true }
             }
             // The same popup "Mixing" opens mid-blend, on the transition
             // still to come.
@@ -466,10 +485,12 @@ fun SongActionsMenu(
 
     CompositionLocalProvider(LocalActionRowStyle provides ActionRowStyle.Menu) {
         Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-            // The player's menu has the sleep timer, and swaps its rows for
-            // the picker in place.
+            // The player's menu has the sleep timer and the speed picker, and
+            // swaps its rows for either picker in place.
             if (pickingSleepTimer) {
                 SleepTimerPicker(palette = palette, onBack = { pickingSleepTimer = false })
+            } else if (pickingPlaybackSpeed) {
+                PlaybackSpeedPicker(palette = palette, onBack = { pickingPlaybackSpeed = false })
             } else {
                 rows()
             }
@@ -667,7 +688,7 @@ private fun SleepTimerPicker(palette: ArtworkPalette, onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxWidth()) {
-        SleepTimerHeader(
+        MenuSubPageHeader(
             title = stringResource(R.string.sleep_timer),
             subtitle = when {
                 countdown != null -> stringResource(R.string.pause_countdown, countdown)
@@ -680,7 +701,7 @@ private fun SleepTimerPicker(palette: ArtworkPalette, onBack: () -> Unit) {
 
         // Finishing the song is the one people reach for at the end of a
         // listen, so it leads rather than sitting under the durations.
-        SleepOption(
+        MenuPickerOption(
             label = stringResource(R.string.after_this_song),
             selected = afterTrack,
             accent = palette.accent,
@@ -689,7 +710,7 @@ private fun SleepTimerPicker(palette: ArtworkPalette, onBack: () -> Unit) {
             onBack()
         }
         SleepTimer.PRESETS.forEach { minutes ->
-            SleepOption(
+            MenuPickerOption(
                 label = if (minutes == 60) {
                     stringResource(R.string.one_hour)
                 } else {
@@ -702,7 +723,7 @@ private fun SleepTimerPicker(palette: ArtworkPalette, onBack: () -> Unit) {
                 onBack()
             }
         }
-        SleepOption(
+        MenuPickerOption(
             label = custom?.let {
                 stringResource(R.string.sleep_timer_custom) + " · " + sleepDuration(it)
             } ?: stringResource(R.string.sleep_timer_custom),
@@ -729,12 +750,43 @@ private fun SleepTimerPicker(palette: ArtworkPalette, onBack: () -> Unit) {
 }
 
 /**
- * Back arrow, title and a line under it — the top of both sleep timer pages.
- * The title at the size of a menu row's label, as the heading of a menu's own
- * sub-page, not a page's.
+ * The playing track's rate, as a page of this menu like the sleep timer's.
+ * Picking a rate applies it at once — the service hears the setting change
+ * and re-rates the audio player, and the picture is held to the audio — and
+ * returns to the menu rows, where the row now names the rate.
  */
 @Composable
-private fun SleepTimerHeader(title: String, subtitle: String, onBack: () -> Unit) {
+private fun PlaybackSpeedPicker(palette: ArtworkPalette, onBack: () -> Unit) {
+    val speed by AppSettings.playbackSpeed.collectAsStateWithLifecycle()
+
+    Column(Modifier.fillMaxWidth()) {
+        MenuSubPageHeader(
+            title = stringResource(R.string.playback_speed),
+            subtitle = stringResource(R.string.playback_speed_subtitle),
+            onBack = onBack,
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
+
+        PlaybackSpeeds.PRESETS.forEach { preset ->
+            MenuPickerOption(
+                label = PlaybackSpeeds.format(preset),
+                selected = PlaybackSpeeds.isSelected(speed, preset),
+                accent = palette.accent,
+            ) {
+                AppSettings.setPlaybackSpeed(preset)
+                onBack()
+            }
+        }
+    }
+}
+
+/**
+ * Back arrow, title and a line under it — the top of the menu's sub-pages
+ * (sleep timer, playback speed). The title at the size of a menu row's
+ * label, as the heading of a menu's own sub-page, not a page's.
+ */
+@Composable
+private fun MenuSubPageHeader(title: String, subtitle: String, onBack: () -> Unit) {
     val colors = iosMenuColors()
     Row(
         modifier = Modifier
@@ -788,7 +840,7 @@ private fun CustomSleepTimerPage(
     val readout = iosMenuColors().label
 
     Column(Modifier.fillMaxWidth()) {
-        SleepTimerHeader(
+        MenuSubPageHeader(
             title = stringResource(R.string.sleep_timer_custom),
             subtitle = stringResource(R.string.pause_after_a_while),
             onBack = onBack,
@@ -868,7 +920,7 @@ private fun sleepDuration(minutes: Int): String = if (minutes >= 60) {
 }
 
 @Composable
-private fun SleepOption(
+private fun MenuPickerOption(
     label: String,
     selected: Boolean,
     accent: Color,
