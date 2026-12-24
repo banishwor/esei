@@ -39,6 +39,13 @@ object VideoFeed {
     const val DEFAULT_LIMIT = 20
 
     /**
+     * Recent plays to fetch before filtering: only confirmed videos stand
+     * on the shelf, so fetching exactly [RECENT_LIMIT] would let a few
+     * catalogue plays at the top shrink it below five for no reason.
+     */
+    const val RECENT_FETCH = 20
+
+    /**
      * The default query with YouTube's upload-date operator for the last
      * month. YouTube Music's search params carry no date filter of their
      * own (the Videos params encode type only), so the date rides in the
@@ -65,7 +72,13 @@ object VideoFeed {
      * [mostSearched] is the raw ranking (all entity types); only TRACK
      * entries with a real video behind them belong here, so albums,
      * artists and raw `q:` terms are filtered at this assembly site.
-     * [recent] is last-played, newest first. [defaults] is the seed
+     * Personal rows are reconstructions, so they stand only when their
+     * stored metadata confirms a video of known, non-Short length — a
+     * catalogue track, an entry recorded before type/duration were kept,
+     * and a confirmed video of unknown length are all left off rather
+     * than presented as videos. Ranking among the confirmed is the
+     * personal ranking, untouched. [recent] is last-played, newest
+     * first. [defaults] is the seed
      * search's video rows, backup rows already appended by the caller
      * when the last-month answer was thin.
      */
@@ -80,12 +93,14 @@ object VideoFeed {
         val shelves = listOfNotNull(
             shelf(
                 mostSearchedTitle,
-                mostSearched
-                    .filter { it.entityType == EntityType.TRACK && !it.id.startsWith("q:") }
-                    .mapNotNull { it.toSong() },
+                confirmedVideos(
+                    mostSearched
+                        .filter { it.entityType == EntityType.TRACK && !it.id.startsWith("q:") }
+                        .mapNotNull { it.toSong() },
+                ),
                 MOST_SEARCHED_LIMIT,
             ),
-            shelf(recentTitle, recent, RECENT_LIMIT),
+            shelf(recentTitle, confirmedVideos(recent), RECENT_LIMIT),
             shelf(defaultTitle, playableVideos(defaults), DEFAULT_LIMIT),
         )
         // Shorts and non-videos are filtered before this call (see
@@ -102,7 +117,10 @@ object VideoFeed {
                 thumbnailUrl = song.thumbnailUrl,
                 videoId = song.videoId,
                 browseId = null,
-                isVideo = true,
+                // The row's own type, never assumed: every shelf here is
+                // filtered to confirmed videos before this point, and a
+                // card must not claim more than its source knew.
+                isVideo = song.isVideo,
             )
         }
         return if (items.isEmpty()) null
@@ -114,16 +132,28 @@ object VideoFeed {
         songs.filter { it.isVideo && isPlayableHere(it) }
 
     /**
+     * Personal rows that belong on the feed: confirmed video uploads of
+     * known length over a minute. Stricter than [playableVideos] on
+     * duration because these rows are rebuilt from stored history — a
+     * lost duration there is exactly how a Short would slip through,
+     * where a live Videos-filter search row that states no duration is
+     * still a stated video.
+     */
+    private fun confirmedVideos(songs: List<Song>): List<Song> =
+        songs.filter { it.isVideo && isPlayableHere(it, requireKnownDuration = true) }
+
+    /**
      * A row the Video tab can actually play: a YouTube id (not a local
      * file or a peer's `content://` row, which recent plays can carry),
      * not a podcast, and not a Short — a known duration of a minute or
-     * less. Unknown duration is kept; the search row simply didn't say.
+     * less. Unknown duration is kept only where the caller allows it
+     * (the live seed search); personal rows must state theirs.
      */
-    private fun isPlayableHere(song: Song): Boolean {
+    private fun isPlayableHere(song: Song, requireKnownDuration: Boolean = false): Boolean {
         if (song.isPodcast) return false
         if (song.localUri != null || "://" in song.videoId) return false
         val seconds = durationSeconds(song.durationText)
-        return seconds == null || seconds > 60
+        return if (seconds == null) !requireKnownDuration else seconds > 60
     }
 
     private fun durationSeconds(text: String?): Int? {

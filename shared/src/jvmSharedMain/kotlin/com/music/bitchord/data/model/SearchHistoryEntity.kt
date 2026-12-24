@@ -2,6 +2,7 @@ package com.music.bitchord.data.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * An entity the user tapped in search results — a track, album, artist, or playlist.
@@ -24,6 +25,20 @@ data class SearchHistoryEntity(
     val entityType: EntityType,
     /** Timestamp (epoch millis) — updated on each re-tap to bubble it to the top. */
     val timestamp: Long = System.currentTimeMillis(),
+    /**
+     * Whether the tapped row was a music-video upload rather than the
+     * catalogue track, when the row said so. Null is unknown — every entry
+     * recorded before this was kept, and any tap whose row carried no type.
+     * Unknown is not a video: nothing may present it as one.
+     *
+     * Transient on purpose: the history JSON's shape is what released
+     * builds strict-decode on a backup restore, so a new field in it would
+     * empty their Recent Searches. This rides in a side preference instead
+     * (see SearchHistory) and is reattached in memory.
+     */
+    @Transient val isVideo: Boolean? = null,
+    /** The tapped row's stated duration, e.g. "3:30"; null when it said none. */
+    @Transient val durationText: String? = null,
 )
 
 enum class EntityType {
@@ -56,5 +71,9 @@ fun SearchHistoryEntity.toSong(): Song? = if (entityType == EntityType.TRACK && 
         title = title,
         artist = subtitle,
         thumbnailUrl = artworkUrl,
+        // Only a confirmed video is one; catalogue and unknown both read
+        // false here, and the duration is whatever the tapped row stated.
+        durationText = durationText,
+        isVideo = isVideo == true,
     )
 } else null

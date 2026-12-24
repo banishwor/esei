@@ -90,6 +90,49 @@ class SearchHistoryCountTest {
     }
 
     @Test
+    fun `video metadata never enters the history JSON`() {
+        val written = Json.encodeToString(
+            ListSerializer(SearchHistoryEntity.serializer()),
+            listOf(entity("vid1", timestamp = 123).copy(isVideo = true, durationText = "3:30")),
+        )
+
+        assertFalse(written.contains("isVideo"))
+        assertFalse(written.contains("durationText"))
+        // Still decodes under the released build's strict reader, and the
+        // decoded entry is unknown-typed rather than a claimed video.
+        val decoded = Json.decodeFromString(
+            ListSerializer(SearchHistoryEntity.serializer()),
+            written,
+        )
+        assertEquals(null, decoded.single().isVideo)
+    }
+
+    @Test
+    fun `stored video metadata reattaches and a confirmed video sticks`() {
+        val meta = mapOf("vid1" to SearchHistory.VideoMeta(isVideo = true, durationText = "3:30"))
+
+        val reattached = SearchHistory.withStoredMeta(entity("VID1", 1), meta)
+        assertEquals(true, reattached.isVideo)
+        assertEquals("3:30", reattached.durationText)
+        assertEquals(null, SearchHistory.withStoredMeta(entity("other", 1), meta).isVideo)
+
+        // A re-tap stating nothing keeps the stored meta; a later
+        // unstated-type row (false) does not downgrade a confirmed video.
+        assertEquals(meta["vid1"], SearchHistory.mergedMeta(meta["vid1"], entity("vid1", 2)))
+        assertEquals(
+            SearchHistory.VideoMeta(isVideo = true, durationText = "3:30"),
+            SearchHistory.mergedMeta(
+                meta["vid1"],
+                entity("vid1", 2).copy(isVideo = false, durationText = null),
+            ),
+        )
+        assertEquals(
+            mapOf("vid1" to meta["vid1"]),
+            SearchHistory.prunedMeta(meta + ("gone" to meta.getValue("vid1")), listOf(entity("VID1", 1))),
+        )
+    }
+
+    @Test
     fun `counts prune to the retained history`() {
         val counts = mapOf("vid1" to 3, "gone" to 9, "other" to 2)
 

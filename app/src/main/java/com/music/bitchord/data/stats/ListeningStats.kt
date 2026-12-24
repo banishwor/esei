@@ -152,6 +152,8 @@ object ListeningStats {
                     albumId = song.albumId,
                     artistId = song.artistId,
                     art = song.thumbnailUrl,
+                    video = song.isVideo,
+                    durationText = song.durationText,
                 )
             }
             track.ms += playedMs
@@ -163,6 +165,13 @@ object ListeningStats {
             if (track.albumId == null) track.albumId = song.albumId
             if (track.artistId == null) track.artistId = song.artistId
             if (track.art == null) track.art = song.thumbnailUrl
+            // Type/duration for the Video tab's recent shelf, filled in
+            // as they become known. A confirmed video sticks: a later
+            // play rebuilt from a row that stated no type reads false,
+            // and that must not downgrade what an earlier row confirmed.
+            if (song.isVideo) track.video = true
+            else if (track.video == null) track.video = false
+            if (song.durationText != null) track.durationText = song.durationText
             if (song.isPodcast) track.podcast = true
             if (countsAsPlay) track.plays++
 
@@ -516,9 +525,14 @@ object ListeningStats {
                     title = entry.title,
                     artist = entry.artist,
                     thumbnailUrl = entry.art,
+                    // Only a confirmed video is one; catalogue and
+                    // unknown (months recorded before type was kept)
+                    // both read false, with whatever duration was kept.
+                    durationText = entry.durationText,
                     artistId = entry.artistId,
                     albumId = entry.albumId,
                     albumName = entry.album,
+                    isVideo = entry.video == true,
                 )
             }
     }
@@ -814,9 +828,11 @@ object ListeningStats {
                             title = entry.title,
                             artist = entry.artist,
                             thumbnailUrl = entry.art,
+                            durationText = entry.durationText,
                             artistId = entry.artistId,
                             albumId = entry.albumId,
                             albumName = entry.album,
+                            isVideo = entry.video == true,
                         ),
                         ms = ms,
                         plays = plays,
@@ -1102,6 +1118,14 @@ data class TrackEntry(
     var days: MutableMap<String, DayStats> = mutableMapOf(),
     /** Played as a podcast episode — see [Song.isPodcast]. Once set, never cleared. */
     var podcast: Boolean = false,
+    /**
+     * Played as a music-video upload rather than the catalogue track —
+     * see [Song.isVideo]. Null is unknown: months recorded before this
+     * was kept state neither, and unknown is never presented as a video.
+     */
+    var video: Boolean? = null,
+    /** The played row's stated duration, e.g. "3:30"; null when unstated. */
+    var durationText: String? = null,
 ) {
     /**
      * Whether Replay should keep this off its charts and count only its
@@ -1120,6 +1144,13 @@ data class TrackEntry(
         plays += other.plays
         last = maxOf(last, other.last)
         podcast = podcast || other.podcast
+        // A confirmed video sticks across months/devices, as in record.
+        video = when {
+            video == true || other.video == true -> true
+            video != null -> video
+            else -> other.video
+        }
+        if (durationText == null) durationText = other.durationText
         if (album == null) album = other.album
         if (albumId == null) albumId = other.albumId
         if (artistId == null) artistId = other.artistId

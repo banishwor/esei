@@ -16,8 +16,17 @@ import org.junit.Test
  */
 class VideoFeedTest {
 
-    private fun entity(id: String, type: EntityType = EntityType.TRACK) =
-        SearchHistoryEntity(id, "Title $id", "Song • Artist", null, type, timestamp = 1L)
+    // A confirmed video by default, as a tap on a video row records it;
+    // catalogue/unknown/short cases state their metadata explicitly.
+    private fun entity(
+        id: String,
+        type: EntityType = EntityType.TRACK,
+        isVideo: Boolean? = true,
+        duration: String? = "3:30",
+    ) = SearchHistoryEntity(
+        id, "Title $id", "Song • Artist", null, type,
+        timestamp = 1L, isVideo = isVideo, durationText = duration,
+    )
 
     private fun song(
         id: String,
@@ -111,6 +120,41 @@ class VideoFeedTest {
             listOf("unknown-length", "video"),
             shelves.single().items.map { it.videoId },
         )
+    }
+
+    @Test
+    fun personalShelvesKeepOnlyConfirmedVideosOfKnownLength() {
+        val shelves = assemble(
+            mostSearched = listOf(
+                entity("catalogue", isVideo = false),
+                entity("unknown", isVideo = null, duration = null),
+                entity("short", duration = "0:45"),
+                entity("unknown-length", duration = null),
+                entity("confirmed"),
+            ),
+            recent = listOf(
+                song("recent-catalogue", isVideo = false),
+                song("recent-short", duration = "0:30"),
+                song("recent-unknown-length", duration = null),
+                song("recent-confirmed"),
+            ),
+        )
+        // Ranking among the confirmed stands; nothing unverified is
+        // relabelled a video to fill the shelf.
+        assertEquals(listOf("Most searched", "Listen again"), shelves.map { it.title })
+        assertEquals(listOf("confirmed"), shelves[0].items.map { it.videoId })
+        assertEquals(listOf("recent-confirmed"), shelves[1].items.map { it.videoId })
+        assertTrue(shelves.all { shelf -> shelf.items.all { it.isVideo } })
+    }
+
+    @Test
+    fun unverifiedPersonalRowsLeaveNoPersonalShelf() {
+        val shelves = assemble(
+            mostSearched = listOf(entity("old-history", isVideo = null, duration = null)),
+            recent = listOf(song("old-play", isVideo = false, duration = null)),
+            defaults = listOf(song("fresh")),
+        )
+        assertEquals(listOf("New Manipuri songs"), shelves.map { it.title })
     }
 
     @Test

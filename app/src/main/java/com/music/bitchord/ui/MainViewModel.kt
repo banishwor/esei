@@ -1917,7 +1917,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun fetchVideo() {
         val mostSearched = SearchHistory.mostSearched(20)
-        val recent = runCatching { ListeningStats.recentTracks(VideoFeed.RECENT_LIMIT) }
+        val recent = runCatching { ListeningStats.recentTracks(VideoFeed.RECENT_FETCH) }
             .getOrDefault(emptyList())
         var defaults = videoSearch(VideoFeed.defaultQuery(LocalDate.now().toString()))
         if (VideoFeed.isThin(defaults)) {
@@ -2450,6 +2450,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 subtitle = listOfNotNull(fromTypeahead.song.artist).joinToString(" · "),
                 artworkUrl = fromTypeahead.song.thumbnailUrl,
                 entityType = EntityType.TRACK,
+                isVideo = fromTypeahead.song.isVideo,
+                durationText = fromTypeahead.song.durationText,
             ))
             return
         }
@@ -2460,6 +2462,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 subtitle = listOfNotNull(fromTypeahead.song.artist).joinToString(" · "),
                 artworkUrl = fromTypeahead.song.thumbnailUrl,
                 entityType = EntityType.TRACK,
+                isVideo = fromTypeahead.song.isVideo,
+                durationText = fromTypeahead.song.durationText,
             ))
             return
         }
@@ -2474,6 +2478,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 subtitle = listOfNotNull(topResult.song.artist).joinToString(" · "),
                 artworkUrl = topResult.song.thumbnailUrl,
                 entityType = EntityType.TRACK,
+                isVideo = topResult.song.isVideo,
+                durationText = topResult.song.durationText,
             ))
         } else if (topResult is SearchResult.TopTrack) {
             recordEntity(SearchHistoryEntity(
@@ -2482,6 +2488,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 subtitle = listOfNotNull(topResult.song.artist).joinToString(" · "),
                 artworkUrl = topResult.song.thumbnailUrl,
                 entityType = EntityType.TRACK,
+                isVideo = topResult.song.isVideo,
+                durationText = topResult.song.durationText,
             ))
         } else {
             // Fallback: record as a raw-text entity for backwards compatibility
