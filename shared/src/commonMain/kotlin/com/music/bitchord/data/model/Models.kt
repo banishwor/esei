@@ -699,6 +699,27 @@ fun List<HomeShelf>.withoutRepeatsOf(existing: List<HomeShelf>): List<HomeShelf>
     }
 }
 
+/**
+ * These shelves with each playable item kept only at its first appearance, and
+ * without any shelf that leaves empty.
+ *
+ * For the Video feed, where the same upload can arrive from several sources at
+ * once — a personal shelf, the home video shelf, a seed search. Assemble the
+ * shelves personal-first so the personal copy is the one that wins, filter
+ * Shorts and non-videos out before calling, and dedupe once after every source
+ * has landed rather than per source.
+ *
+ * Items without a videoId (albums, playlists, artists) are dropped: this is a
+ * playable-only list. Shelf and item order are otherwise unchanged.
+ */
+fun List<HomeShelf>.dedupedByVideoId(): List<HomeShelf> {
+    val seen = HashSet<String>()
+    return mapNotNull { shelf ->
+        val items = shelf.items.filter { it.videoId?.let(seen::add) == true }
+        if (items.isEmpty()) null else shelf.copy(items = items)
+    }
+}
+
 /** Share of the smaller shelf's items both must hold for one to count as a repeat of the other. */
 private const val REPEAT_SHELF_SHARE = 0.6
 
