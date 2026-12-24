@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +81,11 @@ fun VideoWatchScreen(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
+    // Spoken labels for the icon-only controls, from the existing
+    // localized strings. Play/Pause follows the current state, so
+    // TalkBack names the action a tap will take.
+    val playPauseLabel = stringResource(if (isPlaying) R.string.pause else R.string.play)
+    val moreLabel = stringResource(R.string.more)
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -92,8 +98,14 @@ fun VideoWatchScreen(
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
                 .background(Color.Black)
-                .semantics { contentDescription = "Watch player" }
-                .clickable(onClick = onPlayPause),
+                .semantics(mergeDescendants = true) {
+                    contentDescription = playPauseLabel
+                }
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = playPauseLabel,
+                    onClick = onPlayPause,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             if (song != null) {
@@ -161,14 +173,14 @@ fun VideoWatchScreen(
                             } else {
                                 Icons.Rounded.PlayArrow
                             },
-                            contentDescription = null,
+                            contentDescription = playPauseLabel,
                             tint = MaterialTheme.colorScheme.onBackground,
                         )
                     }
                     IconButton(onClick = onNext, enabled = upNext.isNotEmpty()) {
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.widget_next),
                             tint = MaterialTheme.colorScheme.onBackground,
                         )
                     }
@@ -179,7 +191,7 @@ fun VideoWatchScreen(
                     IconButton(onClick = { onMore(song) }) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = null,
+                            contentDescription = "$moreLabel: ${song.title}",
                             tint = MaterialTheme.colorScheme.onBackground,
                         )
                     }
@@ -254,7 +266,7 @@ fun VideoWatchScreen(
                         IconButton(onClick = { onUpNextLongPress(item) }) {
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = null,
+                                contentDescription = "$moreLabel: ${item.title}",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
