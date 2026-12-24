@@ -72,6 +72,30 @@ else
 fi
 rm -f "$OUT/.bitchord_settings.xml"
 
+# Hold the picture at 240p for the walk. Auto opens at 1080p, and this
+# emulator renders with swiftshader: software-decoding and compositing
+# a 1080p TextureView killed the emulator itself on the watch page
+# (PR #9, twice: screencap hung, emulator-5554 gone, 0-byte PNG) while
+# every non-video shot was fine. 240p is still the real picture path —
+# same surface, same decode — at a size the software renderer survives.
+# Key is MusicVideoEngine's (music_video prefs, "quality").
+seed_video_quality() {
+    local xml='<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><int name="quality" value="240" /></map>'
+    printf '%s' "$xml" >"$OUT/.music_video.xml"
+    adb push "$OUT/.music_video.xml" /data/local/tmp/music_video.xml >/dev/null 2>&1 || return 1
+    adb shell run-as "$PKG" mkdir -p shared_prefs >/dev/null 2>&1 || return 1
+    adb shell run-as "$PKG" cp /data/local/tmp/music_video.xml \
+        shared_prefs/music_video.xml >/dev/null 2>&1 || return 1
+    adb shell run-as "$PKG" cat shared_prefs/music_video.xml 2>/dev/null |
+        grep -q 'quality" value="240"'
+}
+if seed_video_quality; then
+    echo "seeded held video quality 240p for the walk"
+else
+    echo "warning: could not seed held video quality; watch shot may kill the emulator"
+fi
+rm -f "$OUT/.music_video.xml"
+
 # Pre-grant so no permission dialog sits over the first screen.
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
 adb shell pm grant "$PKG" android.permission.READ_MEDIA_AUDIO || true
@@ -217,6 +241,14 @@ PYEOF
 # watch page as $1, asserting its Up next list and Audio only control
 # appeared (a no-op tap would shoot the feed again), then Back and
 # assert the feed returned.
+#
+# Logcat is cleared before the tap and dumped to $1-logcat.txt after,
+# with the app pid either side: if this shot ever fails again, the
+# artifact itself says whether the app crashed (pid changed, FATAL in
+# logcat) or the emulator died under it (adb gone, no logcat at all) —
+# the two look identical from a 0-byte PNG alone. Playback is paused
+# before the screencap so the shot is not taken mid-composite of a
+# live video surface on the software renderer.
 watch_page_shot() {
     dump || { failures+=("$1: UI dump failed on Video feed"); return; }
     local point
@@ -225,15 +257,28 @@ watch_page_shot() {
         shot "$1"
         return
     }
+    adb logcat -c >/dev/null 2>&1 || true
+    echo "watch: app pid before tap: $(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
     # shellcheck disable=SC2086
     adb shell input tap $point
     sleep 6
-    shot "$1"
-    dump || { failures+=("$1: UI dump failed after card tap"); return; }
+    dump || {
+        failures+=("$1: UI dump failed after card tap")
+        watch_logcat "$1"
+        return
+    }
     if ! tap_point "Up next" top >/dev/null || ! tap_point "Audio only" top >/dev/null; then
         failures+=("$1: card tap did not open watch page (no Up next / Audio only)")
+        shot "$1"
+        watch_logcat "$1"
         return
     fi
+    # Pause (the control is labelled by the action it takes) so the
+    # screencap is of a still frame, then shoot.
+    tap_label "Pause" top >/dev/null 2>&1 || echo "watch: no Pause control found, shooting as-is"
+    sleep 1
+    shot "$1" || failures+=("$1: screencap failed or timed out on watch page")
+    watch_logcat "$1"
     tap_label "Back" top || { failures+=("$1: Back tap failed on watch page"); return; }
     dump || { failures+=("$1: UI dump failed after Back tap"); return; }
     if tap_point "Audio only" top >/dev/null; then
@@ -241,9 +286,24 @@ watch_page_shot() {
     fi
 }
 
+# The watch tap's logcat, plus the app pid after it, into the artifact.
+watch_logcat() {
+    {
+        echo "app pid after watch tap: $(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
+        timeout 20 adb logcat -d 2>&1 || echo "logcat dump failed (emulator gone?)"
+    } >"$OUT/$1-logcat.txt" 2>&1
+    echo "logcat: $1-logcat.txt ($(stat -c%s "$OUT/$1-logcat.txt" 2>/dev/null || echo 0) bytes)"
+}
+
 shot() {
-    adb exec-out screencap -p >"$OUT/$1.png"
-    echo "shot: $1.png"
+    # Bounded: a screencap that hangs (live video surface, software
+    # renderer) must fail this shot, not eat the job's timeout.
+    if timeout 30 adb exec-out screencap -p >"$OUT/$1.png"; then
+        echo "shot: $1.png"
+    else
+        echo "shot failed: $1.png"
+        return 1
+    fi
 }
 
 # Clear any first-run sheet standing between launch and the tab bar.

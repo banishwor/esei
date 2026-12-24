@@ -70,6 +70,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ui-screenshots-${{ github.sha }}
-          path: ui-screenshots/*.png
+          path: |
+            ui-screenshots/*.png
+            ui-screenshots/*-logcat.txt
           if-no-files-found: error
           retention-days: 14

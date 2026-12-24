@@ -125,7 +125,10 @@ object VideoFeed {
                         title = item.title,
                         artist = item.subtitle,
                         thumbnailUrl = item.thumbnailUrl,
-                        isVideo = true,
+                        // The card's own type, never assumed: a row the
+                        // feed could not confirm as a video must not
+                        // become one by being queued from here.
+                        isVideo = item.isVideo,
                     )
                 }
             }
