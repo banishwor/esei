@@ -240,6 +240,45 @@ print(int(width * 0.15), int(title[3] + height * 0.055))
 PYEOF
 }
 
+# Picture proof for the watch page: a first-frame event rendered on
+# the watch surface itself (priority 2, non-zero size), logged by
+# onRenderedFirstFrame. A "surface claimed" line is NOT proof: claim()
+# logs it before setVideoTextureView and clears frameOn, so attachment
+# with no decoded frame would pass a gate that accepted it (Lucy,
+# PR #9) — and a thumbnail plus controls in the PNG would then pass
+# the milestone with no picture ever decoded. The log file is fresh
+# and logcat is cleared before the tap, so a matching line is a new
+# event from this entry, cold or font130 re-entry alike; re-entry
+# gets no weaker fallback.
+frame_gate() {
+    grep -Eq 'video: first frame at cap [0-9]+p on surface [1-9][0-9]*x[1-9][0-9]* at priority 2([^0-9]|$)' "$1" 2>/dev/null
+}
+
+# Synthetic check of the gate itself, run every walk: surface-claim
+# only must fail, a matching first-frame event must pass, and a frame
+# on the mini player's surface or at zero size must fail.
+frame_gate_selftest() {
+    local dir="$OUT/.frame-gate-selftest"
+    mkdir -p "$dir"
+    printf '%s\n' 'video: surface claimed at priority 2, 1080x608, loaded abc' >"$dir/surface-only.txt"
+    printf '%s\n' 'video: first frame at cap 240p on surface 1080x608 at priority 2' >"$dir/first-frame.txt"
+    printf '%s\n' 'video: first frame at cap 240p on surface 320x180 at priority 1' >"$dir/mini-frame.txt"
+    printf '%s\n' 'video: first frame at cap 240p on surface 0x0 at priority 2' >"$dir/zero-frame.txt"
+    if frame_gate "$dir/surface-only.txt"; then
+        failures+=("frame gate selftest: surface-claim-only log passed")
+    fi
+    if ! frame_gate "$dir/first-frame.txt"; then
+        failures+=("frame gate selftest: first-frame log did not pass")
+    fi
+    if frame_gate "$dir/mini-frame.txt"; then
+        failures+=("frame gate selftest: mini-player frame passed as watch frame")
+    fi
+    if frame_gate "$dir/zero-frame.txt"; then
+        failures+=("frame gate selftest: zero-size frame passed")
+    fi
+    rm -rf "$dir"
+}
+
 # From the Video feed: tap the first default-shelf card and shoot the
 # watch page as $1, asserting its Up next list and Audio only control
 # appeared (a no-op tap would shoot the feed again), then Back and
@@ -279,11 +318,10 @@ watch_page_shot() {
     # death, which adb get-state reports) instead of a blind sleep.
     local waited=0 outcome="no first frame within 30s"
     while [ "$waited" -lt 30 ]; do
-        # First frame, or (font130 re-entry, stream already loaded) the
-        # watch surface claiming the picture again at priority 2.
-        if grep -q "video: first frame" "$OUT/$1-logcat.txt" 2>/dev/null ||
-            { [ "$waited" -ge 5 ] &&
-                grep -q "video: surface claimed at priority 2" "$OUT/$1-logcat.txt" 2>/dev/null; }; then
+        # Only a rendered first frame on the watch surface counts
+        # (frame_gate above); surface claimed never does, on the cold
+        # entry or the font130 re-entry.
+        if frame_gate "$OUT/$1-logcat.txt"; then
             outcome="first frame rendered"
             break
         fi
@@ -367,6 +405,8 @@ dismiss_first_run() {
         done
     done
 }
+
+frame_gate_selftest
 
 launch
 dismiss_first_run

@@ -216,10 +216,15 @@ object MusicVideoEngine {
             // Evidence for the screenshot walk (and Copy Log): what size
             // actually reached which surface, not just what was asked for.
             val surface = top()
+            // Priority included so the screenshot walk can tell a frame
+            // rendered on the watch page's surface (2) from one rendered
+            // on the mini player's (1): a surface claim alone, logged in
+            // claim() before setVideoTextureView, is not frame proof.
+            val priority = surfaces.lastOrNull { it.view === surface }?.priority
             TrackLog.i(
                 TAG,
                 "video: first frame at cap ${loadedCap}p on surface " +
-                    "${surface?.width}x${surface?.height}",
+                    "${surface?.width}x${surface?.height} at priority $priority",
                 about = loadedId,
             )
             _frameOn.value = top()
