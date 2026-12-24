@@ -4,7 +4,7 @@
 # Installs the APK, launches the app, taps each bottom-bar tab by its label
 # (bottom-most matching node in the UI dump, so a shelf or search field with
 # the same word never wins over the tab), and saves one PNG per tab plus a
-# font_scale 1.3 pass over Home and Explore.
+# font_scale 1.3 pass over Home, Explore and Video.
 #
 # On Explore it also taps the Radio card (top-most "Radio" node above the
 # bottom bar, so the still-present Radio tab never wins over the card),
@@ -16,9 +16,10 @@
 # can land on main before the Radio card itself does and starts proving
 # the pushed page as soon as the card branch updates from main.
 #
-# The tab set accepts Radio (today) or Video (Phase 1A onwards), so this
-# gate survives the tab swap without an edit; Home, Explore, Library and
-# Search are always required. A missing required tab, or a blank-looking
+# The tab set is Home, Explore, Video, Library, Search (Phase 1A tab
+# swap); Radio has no tab and is reached only from the Explore card, so
+# it is never tapped as a tab here (the bottom-most "Radio" node would
+# be the card). A missing required tab, or a blank-looking
 # PNG, fails the run after every shot has been attempted, so the uploaded
 # artifact still shows how far the walk got.
 #
@@ -211,7 +212,7 @@ dismiss_first_run
 shot "00-launch"
 
 found=()
-for tab in Home Explore Video Radio Library Search; do
+for tab in Home Explore Video Library Search; do
     if tap_label "$tab"; then
         shot "tab-${tab,,}"
         found+=("$tab")
@@ -225,16 +226,12 @@ for tab in Home Explore Video Radio Library Search; do
     fi
 done
 
-for required in Home Explore Library Search; do
+for required in Home Explore Video Library Search; do
     case " ${found[*]} " in
         *" $required "*) ;;
         *) failures+=("required tab missing: $required") ;;
     esac
 done
-case " ${found[*]} " in
-    *" Video "* | *" Radio "*) ;;
-    *) failures+=("neither Video nor Radio tab found") ;;
-esac
 
 # Large-font pass: the font130 leg of the screenshot gate.
 adb shell settings put system font_scale 1.3
@@ -247,6 +244,7 @@ if tap_label "Explore"; then
 else
     failures+=("font130: Explore not found")
 fi
+if tap_label "Video"; then shot "video-font130"; else failures+=("font130: Video not found"); fi
 adb shell settings put system font_scale 1.0
 
 rm -f "$OUT/.dump.xml"
