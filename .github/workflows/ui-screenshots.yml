@@ -1,0 +1,75 @@
+name: UI Screenshots
+
+# Emulator screenshot gate for UI work: builds the dev APK, walks the
+# bottom-bar tabs on an emulator, and uploads one PNG per tab plus a
+# font_scale 1.3 pass. Runs on pull requests and on demand; deliberately
+# not on every push to main, to keep emulator minutes for the PRs that
+# need the proof. No secrets: the dev build runs with empty Last.fm /
+# addon values, so fork PRs get the same screenshots as branch PRs.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-screenshots-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    name: Emulator screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - run: chmod +x gradlew tools/ui-screenshots.sh
+
+      - name: Build the dev APK
+        run: ./gradlew assembleDevDebug
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Walk the tabs on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          # API 35: proven x86_64 google_apis image. The app targets 36,
+          # but nothing in the tab walk depends on 36-only behaviour;
+          # bump when a phase needs it.
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          # One line on purpose: android-emulator-runner runs each script
+          # line in its own shell, so a variable set on one line is empty
+          # on the next (that is how the first run failed). Prefer the
+          # x86_64 split, then universal, then any dev APK; fail loudly
+          # listing the outputs if none exists.
+          script: |
+            APK=$(ls app/build/outputs/apk/dev/debug/*x86_64*.apk 2>/dev/null | head -n 1); [ -n "$APK" ] || APK=$(ls app/build/outputs/apk/dev/debug/*universal*.apk 2>/dev/null | head -n 1); [ -n "$APK" ] || APK=$(ls app/build/outputs/apk/dev/debug/*.apk 2>/dev/null | head -n 1); [ -n "$APK" ] || { echo "No dev APK found under app/build/outputs/apk:"; ls -R app/build/outputs/apk; exit 1; }; echo "Using APK: $APK"; ./tools/ui-screenshots.sh "$APK" ui-screenshots
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots-${{ github.sha }}
+          path: ui-screenshots/*.png
+          if-no-files-found: error
+          retention-days: 14

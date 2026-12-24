@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# Emulator screenshot walk for the dev build.
+#
+# Installs the APK, launches the app, taps each bottom-bar tab by its label
+# (bottom-most matching node in the UI dump, so a shelf or search field with
+# the same word never wins over the tab), and saves one PNG per tab plus a
+# font_scale 1.3 pass over Home and Explore.
+#
+# The tab set accepts Radio (today) or Video (Phase 1A onwards), so this
+# gate survives the tab swap without an edit; Home, Explore, Library and
+# Search are always required. A missing required tab, or a blank-looking
+# PNG, fails the run after every shot has been attempted, so the uploaded
+# artifact still shows how far the walk got.
+#
+# Usage: tools/ui-screenshots.sh <apk> [output-dir]
+set -uo pipefail
+
+APK="${1:?usage: ui-screenshots.sh <apk> [output-dir]}"
+OUT="${2:-ui-screenshots}"
+PKG="com.dev.bitchord"
+ACT="com.music.bitchord.MainActivity"
+
+mkdir -p "$OUT"
+failures=()
+
+adb wait-for-device
+for _ in $(seq 1 60); do
+    [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ] && break
+    sleep 2
+done
+
+adb install -r "$APK" || { echo "install failed: $APK"; exit 1; }
+
+# Seed first-run state before the first launch. A fresh install opens on
+# the welcome pages (party name, then YouTube sign-in), whose continuously
+# animating mesh also defeats uiautomator dumps, so the tab bar is
+# unreachable by tapping through reliably. The dev build is debuggable,
+# so run-as can write its prefs: onboarding_complete skips the welcome,
+# reduce_animation freezes the mesh so dumps can reach idle and shots are
+# deterministic. Keys are AppSettings' (bitchord_settings); if they are
+# renamed this seeding stops working and the walk fails loudly with the
+# welcome page in 00-launch.png, which is the signal to update them here.
+seed_prefs() {
+    local xml='<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><boolean name="onboarding_complete" value="true" /><boolean name="reduce_animation" value="true" /></map>'
+    printf '%s' "$xml" >"$OUT/.bitchord_settings.xml"
+    adb push "$OUT/.bitchord_settings.xml" /data/local/tmp/bitchord_settings.xml >/dev/null 2>&1 || return 1
+    adb shell run-as "$PKG" mkdir -p shared_prefs >/dev/null 2>&1 || return 1
+    adb shell run-as "$PKG" cp /data/local/tmp/bitchord_settings.xml \
+        shared_prefs/bitchord_settings.xml >/dev/null 2>&1 || return 1
+    adb shell run-as "$PKG" cat shared_prefs/bitchord_settings.xml 2>/dev/null |
+        grep -q 'onboarding_complete" value="true"'
+}
+if seed_prefs; then
+    echo "seeded first-run prefs (onboarding complete, reduce animation)"
+else
+    echo "warning: could not seed first-run prefs; will try dismissing sheets"
+fi
+rm -f "$OUT/.bitchord_settings.xml"
+
+# Pre-grant so no permission dialog sits over the first screen.
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
+adb shell pm grant "$PKG" android.permission.READ_MEDIA_AUDIO || true
+for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+    adb shell settings put global "$scale" 0 || true
+done
+
+launch() {
+    adb shell am force-stop "$PKG" >/dev/null
+    adb shell am start -n "$PKG/$ACT" >/dev/null
+    sleep 8
+}
+
+dump() {
+    local try
+    for try in 1 2 3; do
+        if adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 &&
+            adb exec-out cat /sdcard/window_dump.xml >"$OUT/.dump.xml" 2>/dev/null &&
+            grep -q '<hierarchy' "$OUT/.dump.xml"; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+# Prints "x y" for the bottom-most node whose text or content-desc is $1.
+tap_point() {
+    python3 - "$OUT/.dump.xml" "$1" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+path, label = sys.argv[1], sys.argv[2]
+best = None
+try:
+    root = ET.parse(path)
+except ET.ParseError:
+    sys.exit(1)
+for node in root.iter("node"):
+    if label not in (node.get("text"), node.get("content-desc")):
+        continue
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+    if not match:
+        continue
+    x1, y1, x2, y2 = map(int, match.groups())
+    if best is None or y1 > best[1]:
+        best = ((x1 + x2) // 2, y1, (y1 + y2) // 2)
+if best is None:
+    sys.exit(1)
+print(best[0], best[2])
+PY
+}
+
+tap_label() {
+    local point
+    dump || return 1
+    point="$(tap_point "$1")" || return 1
+    # shellcheck disable=SC2086
+    adb shell input tap $point
+    sleep 4
+    return 0
+}
+
+shot() {
+    adb exec-out screencap -p >"$OUT/$1.png"
+    echo "shot: $1.png"
+}
+
+# Clear any first-run sheet standing between launch and the tab bar.
+# Seeded prefs should make this a no-op; the welcome-page path below is
+# the fallback if seeding ever stops working.
+dismiss_first_run() {
+    local round label
+    for round in 1 2 3 4; do
+        dump || return 0
+        if tap_point "Home" >/dev/null; then
+            return 0
+        fi
+        if tap_point "Your name" >/dev/null; then
+            # Welcome name page: Next stays disabled until a name is in.
+            tap_label "Your name" || return 0
+            adb shell input text "Friday"
+            sleep 2
+            tap_label "Next" || return 0
+            continue
+        fi
+        for label in "Skip sign in" "Continue" "Get started" "Skip" "Not now" "Allow" "Done"; do
+            if tap_label "$label"; then
+                break
+            fi
+        done
+    done
+}
+
+launch
+dismiss_first_run
+shot "00-launch"
+
+found=()
+for tab in Home Explore Video Radio Library Search; do
+    if tap_label "$tab"; then
+        shot "tab-${tab,,}"
+        found+=("$tab")
+    else
+        echo "tab not found: $tab"
+    fi
+done
+
+for required in Home Explore Library Search; do
+    case " ${found[*]} " in
+        *" $required "*) ;;
+        *) failures+=("required tab missing: $required") ;;
+    esac
+done
+case " ${found[*]} " in
+    *" Video "* | *" Radio "*) ;;
+    *) failures+=("neither Video nor Radio tab found") ;;
+esac
+
+# Large-font pass: the font130 leg of the screenshot gate.
+adb shell settings put system font_scale 1.3
+launch
+dismiss_first_run
+if tap_label "Home"; then shot "home-font130"; else failures+=("font130: Home not found"); fi
+if tap_label "Explore"; then shot "explore-font130"; else failures+=("font130: Explore not found"); fi
+adb shell settings put system font_scale 1.0
+
+rm -f "$OUT/.dump.xml"
+for png in "$OUT"/*.png; do
+    size="$(stat -c%s "$png")"
+    echo "$png: $size bytes"
+    [ "$size" -gt 10240 ] || failures+=("suspiciously small screenshot: $png ($size bytes)")
+done
+
+if [ "${#failures[@]}" -gt 0 ]; then
+    printf 'FAIL: %s\n' "${failures[@]}"
+    exit 1
+fi
+echo "OK: ${#found[@]} tabs (${found[*]}), screenshots in $OUT"
