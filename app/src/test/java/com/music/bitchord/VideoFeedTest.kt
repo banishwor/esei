@@ -172,6 +172,22 @@ class VideoFeedTest {
     }
 
     @Test
+    fun watchQueueIsFeedOrderFromTheTappedCard() {
+        val shelves = assemble(
+            mostSearched = listOf(entity("a")),
+            recent = listOf(song("b")),
+            defaults = listOf(song("c"), song("d")),
+        )
+        val (queue, index) = VideoFeed.watchQueue(shelves, "b")!!
+        assertEquals(listOf("a", "b", "c", "d"), queue.map { it.videoId })
+        assertEquals(1, index)
+        // Up next is what followed the tapped card in the feed.
+        assertEquals(listOf("c", "d"), queue.drop(index + 1).map { it.videoId })
+        assertTrue(queue.all { it.isVideo })
+        assertEquals(null, VideoFeed.watchQueue(shelves, "missing"))
+    }
+
+    @Test
     fun defaultQueryIsLastMonth() {
         assertEquals("Manipur Song after:2026-11-24", VideoFeed.defaultQuery("2026-12-24"))
         assertEquals("Manipur Song after:2025-12-28", VideoFeed.defaultQuery("2026-01-31"))

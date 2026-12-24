@@ -389,6 +389,9 @@ import com.music.bitchord.data.settings.LocalMusicSort
 import com.music.bitchord.ui.screens.HomeScreen
 import com.music.bitchord.ui.screens.MixesScreen
 import com.music.bitchord.ui.screens.VideoScreen
+import com.music.bitchord.ui.screens.VideoWatchScreen
+import com.music.bitchord.data.VideoFeed
+import com.music.bitchord.playback.isVideoWatchRow
 import com.music.bitchord.ui.screens.OfflineHomeScreen
 import com.music.bitchord.ui.screens.LibraryGridPage
 import com.music.bitchord.ui.screens.LibraryScreen
@@ -621,6 +624,10 @@ private fun BitChordApp(
     // Radio pushed over Explore from its card there; Radio has no tab of
     // its own since the Video tab took its slot (index 2).
     var showRadioPage by rememberSaveable { mutableStateOf(false) }
+    // The watch page pushed over the Video tab. Leaving it (back, a tab
+    // tap) does not end the watch context: the picture keeps playing in
+    // the mini player, and tapping that returns here.
+    var showWatchPage by rememberSaveable { mutableStateOf(false) }
     // One-time migration for the tab swap: a saved selectedTab of 2 from
     // before the swap meant Radio, not Video, so restore that place as
     // Explore with the Radio page pushed instead of landing on Video.
@@ -1343,6 +1350,7 @@ private fun BitChordApp(
     val searchListState = rememberLazyListState()
     val mixesListState = rememberLazyListState()
     val videoListState = rememberLazyListState()
+    val watchListState = rememberLazyListState()
     val currentListState = when (selectedTab) {
         TAB_HOME -> homeListState
         TAB_EXPLORE -> when {
@@ -1351,7 +1359,7 @@ private fun BitChordApp(
             else -> moodGenreListState
         }
         TAB_LIBRARY -> libraryListState
-        TAB_VIDEO -> videoListState
+        TAB_VIDEO -> if (showWatchPage) watchListState else videoListState
         else -> searchListState
     }
 
@@ -1369,7 +1377,7 @@ private fun BitChordApp(
         selectedTab == TAB_EXPLORE && showRadioPage -> MainViewModel.Feed.MIXES
         selectedTab == TAB_EXPLORE -> MainViewModel.Feed.EXPLORE
         selectedTab == TAB_LIBRARY -> MainViewModel.Feed.LIBRARY
-        selectedTab == TAB_VIDEO -> MainViewModel.Feed.VIDEO
+        selectedTab == TAB_VIDEO && !showWatchPage -> MainViewModel.Feed.VIDEO
         else -> null
     }
     // The lead shelf is listening history, so opening Home after playing
@@ -3063,10 +3071,13 @@ private fun BitChordApp(
     // minimizes the app. The gesture and the bar's back button both come here,
     // so they can never disagree about what is on top.
     val canGoBack = navigator.entries.isNotEmpty() || detailStack.isNotEmpty() ||
-        selectedMoodGenre != null || showRadioPage || selectedTab != TAB_HOME
+        selectedMoodGenre != null || showRadioPage || showWatchPage || selectedTab != TAB_HOME
     val goBack: () -> Unit = {
         if (!navigator.pop()) {
             when {
+                // Leaving the watch page keeps the picture playing in
+                // the mini player; only the page goes.
+                showWatchPage -> showWatchPage = false
                 showRadioPage -> showRadioPage = false
                 !viewModel.closeMoodGenre() -> selectedTab = TAB_HOME
             }
@@ -4081,19 +4092,73 @@ private fun BitChordApp(
                                         )
                                     },
                                 )
-                                TAB_VIDEO -> VideoScreen(
+                                TAB_VIDEO -> if (showWatchPage) {
+                                    // The watch page: pinned player, Up next
+                                    // is the rest of the watch queue.
+                                    VideoWatchScreen(
+                                        song = player.song,
+                                        upNext = player.queue.drop(player.queueIndex + 1),
+                                        isPlaying = player.isPlaying,
+                                        showsPicture = player.song?.let { current ->
+                                            current.isVideo &&
+                                                MusicOnlyPlayback.showsPicture(current.videoId)
+                                        } == true,
+                                        listState = watchListState,
+                                        onPlayPause = togglePlayPause,
+                                        onNext = { controller?.seekToNextMediaItem() },
+                                        onAudioOnly = {
+                                            MusicOnlyPlayback.audioOnlyFromWatch(
+                                                player.song?.videoId,
+                                            )
+                                            showWatchPage = false
+                                        },
+                                        onMore = openSongMenu,
+                                        onUpNextClick = { offset ->
+                                            controller?.let { c ->
+                                                c.seekTo(player.queueIndex + 1 + offset, 0L)
+                                                c.play()
+                                            }
+                                        },
+                                        onUpNextLongPress = openSongMenu,
+                                        contentPadding = listPadding,
+                                    )
+                                } else VideoScreen(
                                     state = videoState,
                                     listState = videoListState,
                                     currentSong = player.song,
                                     isPlaying = player.isPlaying,
-                                    // A tap plays through the ordinary player
-                                    // until the 1C watch page lands.
+                                    // A tap opens the watch page and plays
+                                    // the feed in order from that card, so
+                                    // Up next is what followed it; AutoPlay
+                                    // carries on with related videos. The
+                                    // watch-context flag is set first, so
+                                    // the picture shows whatever the global
+                                    // Audio/Video mode says — and the mode
+                                    // itself is never flipped.
                                     onItemClick = { item, shelfTitle ->
-                                        shelfSong(item)?.let { song ->
-                                            playRadio(
-                                                song,
-                                                QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                                        val shelves = (videoState as? UiState.Success)?.data
+                                        val watch = item.videoId?.let { videoId ->
+                                            shelves?.let { VideoFeed.watchQueue(it, videoId) }
+                                        }
+                                        if (watch != null) {
+                                            MusicOnlyPlayback.enterWatchContext()
+                                            showWatchPage = true
+                                            playFrom(
+                                                watch.first,
+                                                watch.second,
+                                                QueueSource(
+                                                    shelfTitle,
+                                                    PlaybackSourceType.HOME,
+                                                    MusicOnlyPlayback.WATCH_SOURCE_ID,
+                                                ),
                                             )
+                                        } else {
+                                            shelfSong(item)?.let { song ->
+                                                playRadio(
+                                                    song,
+                                                    QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                                                )
+                                            }
                                         }
                                     },
                                     onItemLongPress = onShelfLongPress,
@@ -4249,6 +4314,7 @@ private fun BitChordApp(
                                 detail != null && detailActiveShelf != null -> detailActiveShelf?.title.orEmpty()
                                 detail != null -> detail.title
                                 showRadioPage && selectedTab == TAB_EXPLORE -> radioLabel
+                                showWatchPage && selectedTab == TAB_VIDEO -> videoLabel
                                 selectedMoodGenre != null -> selectedMoodGenre?.title.orEmpty()
                                 else -> tabs[selectedTab].let {
                                     if (it.label == "Play") stringResource(R.string.listen_now) else it.label
@@ -4273,6 +4339,7 @@ private fun BitChordApp(
                                 detail != null -> detailScrolled
                                 selectedMoodGenre != null -> true
                                 showRadioPage && selectedTab == TAB_EXPLORE -> true
+                                showWatchPage && selectedTab == TAB_VIDEO -> true
                                 else -> scrolled || selectedTab == TAB_SEARCH
                             }
                         },
@@ -4282,7 +4349,8 @@ private fun BitChordApp(
                         // offered on anything pushed over a tab.
                         onBack = when {
                             route != null || detail != null || selectedMoodGenre != null ||
-                                (showRadioPage && selectedTab == TAB_EXPLORE) -> goBack
+                                (showRadioPage && selectedTab == TAB_EXPLORE) ||
+                                (showWatchPage && selectedTab == TAB_VIDEO) -> goBack
                             else -> null
                         },
                         modifier = Modifier.align(Alignment.TopCenter),
@@ -4592,6 +4660,9 @@ private fun BitChordApp(
                         navigator.clear()
                         viewModel.closeMoodGenre()
                         showRadioPage = false
+                        // Leaving for another tab keeps the watch picture
+                        // playing in the mini player; only the page goes.
+                        showWatchPage = false
                         selectedTab = index
 
                         // Every search tab tap resets the field, focuses it, and opens
@@ -4608,7 +4679,7 @@ private fun BitChordApp(
                     /** Scroll the current tab's list back to top when the active tab is tapped (excludes Search). */
                     val onActiveTabTap: () -> Unit = fun() {
                         // Capture overlay state at tap time, before any navigation handler clears it.
-                        if (route != null || detail != null || selectedMoodGenre != null || showRadioPage) return
+                        if (route != null || detail != null || selectedMoodGenre != null || showRadioPage || showWatchPage) return
                         if (selectedTab == TAB_SEARCH || selectedTab == TAB_VIDEO) return
                         haptics.play(Haptic.Select)
                         scrollJob?.cancel()
@@ -4617,6 +4688,22 @@ private fun BitChordApp(
                         }
                     }
 
+                    // A mini-player tap in the watch context returns to the
+                    // watch page, picture still playing; anywhere else it
+                    // opens the full player as always. Audio only ends the
+                    // context, so that tap goes back to the full player too.
+                    val onMiniExpand: () -> Unit = {
+                        if (player.song?.isVideoWatchRow == true &&
+                            MusicOnlyPlayback.watchContextActive()
+                        ) {
+                            onTabSelected(TAB_VIDEO)
+                            showWatchPage = true
+                        } else if (reducePlayerMotion) {
+                            showNowPlaying = true
+                        } else {
+                            playerSheetMotion.open()
+                        }
+                    }
                     val miniArtwork = rememberMiniAutoMixArtwork(player.song, player.queue, player.queueIndex)
                     if (glassActive) Column(
                         modifier = Modifier
@@ -4644,11 +4731,7 @@ private fun BitChordApp(
                             },
                             onNext = { controller?.seekToNextMediaItem() },
                             onPrevious = { controller?.seekToPrevious() },
-                            onExpand = if (reducePlayerMotion) {
-                                { showNowPlaying = true }
-                            } else {
-                                playerSheetMotion::open
-                            },
+                            onExpand = onMiniExpand,
                             controlsLocked = controlsLocked,
                             onBlockedControl = showHostOnlyNotice,
                             dock = activeDock,
@@ -4684,11 +4767,7 @@ private fun BitChordApp(
                                 },
                                 onNext = { controller?.seekToNextMediaItem() },
                                 onPrevious = { controller?.seekToPrevious() },
-                                onExpand = if (reducePlayerMotion) {
-                                    { showNowPlaying = true }
-                                } else {
-                                    playerSheetMotion::open
-                                },
+                                onExpand = onMiniExpand,
                                 controlsLocked = controlsLocked,
                                 onBlockedControl = showHostOnlyNotice,
                                 dock = activeDock,

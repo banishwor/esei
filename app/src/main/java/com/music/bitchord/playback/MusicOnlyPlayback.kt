@@ -76,6 +76,39 @@ object MusicOnlyPlayback {
      */
     private val overrides = MutableStateFlow(PictureOverrides())
 
+    /**
+     * Queue rows started from the Video tab's watch page carry this as
+     * their playback-source id, AutoPlay rows included (they copy the
+     * seed's source). It is the watch-context marker: Phase 1D's
+     * no-auto-download rule reads the same flag, so it must survive
+     * leaving the page and moving through Up next, and only end when
+     * playback leaves the watch queue or the listener picks Audio only.
+     */
+    const val WATCH_SOURCE_ID = "esei:video-watch"
+
+    private val watchContext = MutableStateFlow(WatchContext())
+
+    /** Live watch-context read, for Compose and the mini player. */
+    fun watchContextActive(): Boolean = decisions >= 0 && watchContext.value.active
+
+    /** The listener opened a video to watch: picture on, mode untouched. */
+    fun enterWatchContext() = decide { watchContext.update { it.enter() } }
+
+    /**
+     * "Audio only" on the watch page: picture off for this watch queue,
+     * latched so the next Up-next row does not turn it back on. Tapping
+     * a video to watch again ([enterWatchContext]) is the way back.
+     */
+    fun audioOnlyFromWatch(videoId: String?) = decide {
+        watchContext.update { it.audioOnly() }
+        if (videoId != null) overrides.update { it.hide(videoId) }
+    }
+
+    /** Playback became [song]: the flag follows the queue's marker. */
+    fun onCurrentSong(song: Song?) = decide {
+        watchContext.update { it.onCurrent(song?.isVideoWatchRow == true) }
+    }
+
     /** Videos playing as themselves for now, because no audio version was found. */
     private val settled = MutableStateFlow<Set<String>>(emptySet())
 
@@ -87,16 +120,24 @@ object MusicOnlyPlayback {
     private var decisions by mutableIntStateOf(0)
 
     /** Emits whenever a video's picture verdict may have changed, for callers outside Compose. */
-    val pictureChanges: Flow<Unit> = combine(overrides, settled) { _, _ -> }
+    val pictureChanges: Flow<Unit> = combine(overrides, settled, watchContext) { _, _, _ -> }
 
     private fun decide(change: () -> Unit) {
         change()
         decisions++
     }
 
-    /** Never in a party, where everyone hears the one cut — see [ListenTogether]. */
+    /**
+     * Never in a party, where everyone hears the one cut — see
+     * [ListenTogether] — and never in the watch context: a video opened
+     * to watch plays as itself with its picture, whatever the global
+     * Audio/Video mode says. Watching never flips that mode; leaving
+     * the watch page keeps the picture (mini player included) until
+     * Audio only or a non-watch track ends the context.
+     */
     fun isActive(): Boolean =
-        AppSettings.preferMusicOnly.value && !ListenTogether.state.value.inParty
+        AppSettings.preferMusicOnly.value && !ListenTogether.state.value.inParty &&
+            !watchContext.value.active
 
     /**
      * Whether [videoId], a music video, shows its picture rather than its artwork.
@@ -107,9 +148,16 @@ object MusicOnlyPlayback {
      * track ([keep]): that explicit ask outranks the mode until the mode
      * itself is changed, which resets it.
      */
-    fun showsPicture(videoId: String): Boolean =
+    fun showsPicture(videoId: String): Boolean {
         // [decisions] is read only so that Compose re-asks when it moves.
-        decisions >= 0 && overrides.value.showsPicture(videoId, musicOnlyActive = isActive())
+        if (decisions < 0) return false
+        // The watch page's Audio only hides the picture for the whole
+        // watch queue, in Video mode too; an explicit Watch video for
+        // this track still wins over it.
+        if (videoId in overrides.value.kept) return true
+        if (watchContext.value.hidePicture) return false
+        return overrides.value.showsPicture(videoId, musicOnlyActive = isActive())
+    }
 
     /** Whether this playback URI is a music video still owed its answer. */
     fun holds(uri: Uri): Boolean {
@@ -156,6 +204,7 @@ object MusicOnlyPlayback {
     fun reset() = decide {
         overrides.value = PictureOverrides()
         settled.value = emptySet()
+        watchContext.update { it.modeChanged() }
     }
 
     private suspend fun awaitAnswer(videoId: String) {
@@ -165,8 +214,10 @@ object MusicOnlyPlayback {
                 ListenTogether.state,
                 overrides,
                 settled,
-            ) { on, party, overridesNow, settledNow ->
-                !on || party.inParty || videoId in overridesNow.kept ||
+                watchContext,
+            ) { on, party, overridesNow, settledNow, watchNow ->
+                !on || party.inParty || watchNow.active ||
+                    videoId in overridesNow.kept ||
                     videoId in overridesNow.hidden || videoId in settledNow
             }.first { it }
         }
@@ -199,6 +250,40 @@ object MusicOnlyPlayback {
 
             override fun close() = inner.close()
         }
+    }
+}
+
+/** Whether this queue row was started from the Video tab's watch page. */
+val Song.isVideoWatchRow: Boolean
+    get() = playbackSourceId == MusicOnlyPlayback.WATCH_SOURCE_ID
+
+/**
+ * The watch context as a pure state machine, so its edges are testable
+ * without a player: entering is the listener tapping a video to watch;
+ * the flag then follows the queue marker across Up-next rows and page
+ * exits; Audio only (or flipping the global mode) latches it off for
+ * this watch queue so the next row cannot turn the picture back on;
+ * a non-watch track clears the latch, and tapping to watch again
+ * always re-enters.
+ */
+data class WatchContext(
+    val active: Boolean = false,
+    val suppressed: Boolean = false,
+    /** Audio only was picked: hide the picture for this watch queue. */
+    val hidePicture: Boolean = false,
+) {
+    fun enter(): WatchContext = WatchContext(active = true)
+
+    fun audioOnly(): WatchContext =
+        WatchContext(active = false, suppressed = true, hidePicture = true)
+
+    /** The global Audio/Video mode was flipped by hand: it wins. */
+    fun modeChanged(): WatchContext = WatchContext(active = false, suppressed = true)
+
+    fun onCurrent(isWatchRow: Boolean): WatchContext = when {
+        !isWatchRow -> WatchContext()
+        suppressed -> this
+        else -> copy(active = true)
     }
 }
 

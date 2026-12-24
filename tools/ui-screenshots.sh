@@ -16,6 +16,10 @@
 # can land on main before the Radio card itself does and starts proving
 # the pushed page as soon as the card branch updates from main.
 #
+# On Video it taps the first card of the default shelf and shoots the
+# pushed watch page (Phase 1C), asserting "Up next" and "Audio only"
+# appeared, then Back returns to the feed; normal and font130.
+#
 # The tab set is Home, Explore, Video, Library, Search (Phase 1A tab
 # swap); Radio has no tab and is reached only from the Explore card, so
 # it is never tapped as a tab here (the bottom-most "Radio" node would
@@ -176,6 +180,67 @@ radio_page_shot() {
     fi
 }
 
+# Prints "x y" for the first card under the shelf titled $1: the card
+# row sits below the shelf header, so tap a card-width in from the
+# gutter and a thumbnail's worth below the title. The watch-page
+# assertions after the tap are the proof it landed on a card.
+shelf_card_point() {
+    python3 - "$OUT/.dump.xml" "$1" <<'PYEOF'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+path, label = sys.argv[1], sys.argv[2]
+try:
+    root = ET.parse(path)
+except ET.ParseError:
+    sys.exit(1)
+width = height = 0
+title = None
+for node in root.iter("node"):
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+    if not match:
+        continue
+    x1, y1, x2, y2 = map(int, match.groups())
+    width, height = max(width, x2), max(height, y2)
+    if label in (node.get("text"), node.get("content-desc")):
+        title = (x1, y1, x2, y2)
+if title is None or not width:
+    sys.exit(1)
+# Card thumbnail centre: ~15% across, below the header by roughly a
+# header-to-thumbnail gap plus half a 16:9 card at this width.
+print(int(width * 0.15), int(title[3] + height * 0.055))
+PYEOF
+}
+
+# From the Video feed: tap the first default-shelf card and shoot the
+# watch page as $1, asserting its Up next list and Audio only control
+# appeared (a no-op tap would shoot the feed again), then Back and
+# assert the feed returned.
+watch_page_shot() {
+    dump || { failures+=("$1: UI dump failed on Video feed"); return; }
+    local point
+    point="$(shelf_card_point "New Manipuri songs")" || {
+        failures+=("$1: default shelf not found on Video feed")
+        shot "$1"
+        return
+    }
+    # shellcheck disable=SC2086
+    adb shell input tap $point
+    sleep 6
+    shot "$1"
+    dump || { failures+=("$1: UI dump failed after card tap"); return; }
+    if ! tap_point "Up next" top >/dev/null || ! tap_point "Audio only" top >/dev/null; then
+        failures+=("$1: card tap did not open watch page (no Up next / Audio only)")
+        return
+    fi
+    tap_label "Back" top || { failures+=("$1: Back tap failed on watch page"); return; }
+    dump || { failures+=("$1: UI dump failed after Back tap"); return; }
+    if tap_point "Audio only" top >/dev/null; then
+        failures+=("$1: Back did not return to Video feed")
+    fi
+}
+
 shot() {
     adb exec-out screencap -p >"$OUT/$1.png"
     echo "shot: $1.png"
@@ -221,6 +286,9 @@ for tab in Home Explore Video Library Search; do
         if [ "$tab" = "Explore" ]; then
             radio_page_shot "radio-page"
         fi
+        if [ "$tab" = "Video" ]; then
+            watch_page_shot "watch-page"
+        fi
     else
         echo "tab not found: $tab"
     fi
@@ -244,7 +312,12 @@ if tap_label "Explore"; then
 else
     failures+=("font130: Explore not found")
 fi
-if tap_label "Video"; then shot "video-font130"; else failures+=("font130: Video not found"); fi
+if tap_label "Video"; then
+    shot "video-font130"
+    watch_page_shot "watch-page-font130"
+else
+    failures+=("font130: Video not found")
+fi
 adb shell settings put system font_scale 1.0
 
 rm -f "$OUT/.dump.xml"
