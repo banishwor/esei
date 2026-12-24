@@ -30,6 +30,33 @@ for _ in $(seq 1 60); do
 done
 
 adb install -r "$APK" || { echo "install failed: $APK"; exit 1; }
+
+# Seed first-run state before the first launch. A fresh install opens on
+# the welcome pages (party name, then YouTube sign-in), whose continuously
+# animating mesh also defeats uiautomator dumps, so the tab bar is
+# unreachable by tapping through reliably. The dev build is debuggable,
+# so run-as can write its prefs: onboarding_complete skips the welcome,
+# reduce_animation freezes the mesh so dumps can reach idle and shots are
+# deterministic. Keys are AppSettings' (bitchord_settings); if they are
+# renamed this seeding stops working and the walk fails loudly with the
+# welcome page in 00-launch.png, which is the signal to update them here.
+seed_prefs() {
+    local xml='<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><boolean name="onboarding_complete" value="true" /><boolean name="reduce_animation" value="true" /></map>'
+    printf '%s' "$xml" >"$OUT/.bitchord_settings.xml"
+    adb push "$OUT/.bitchord_settings.xml" /data/local/tmp/bitchord_settings.xml >/dev/null 2>&1 || return 1
+    adb shell run-as "$PKG" mkdir -p shared_prefs >/dev/null 2>&1 || return 1
+    adb shell run-as "$PKG" cp /data/local/tmp/bitchord_settings.xml \
+        shared_prefs/bitchord_settings.xml >/dev/null 2>&1 || return 1
+    adb shell run-as "$PKG" cat shared_prefs/bitchord_settings.xml 2>/dev/null |
+        grep -q 'onboarding_complete" value="true"'
+}
+if seed_prefs; then
+    echo "seeded first-run prefs (onboarding complete, reduce animation)"
+else
+    echo "warning: could not seed first-run prefs; will try dismissing sheets"
+fi
+rm -f "$OUT/.bitchord_settings.xml"
+
 # Pre-grant so no permission dialog sits over the first screen.
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
 adb shell pm grant "$PKG" android.permission.READ_MEDIA_AUDIO || true
@@ -48,7 +75,7 @@ dump() {
     for try in 1 2 3; do
         if adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 &&
             adb exec-out cat /sdcard/window_dump.xml >"$OUT/.dump.xml" 2>/dev/null &&
-            [ -s "$OUT/.dump.xml" ]; then
+            grep -q '<hierarchy' "$OUT/.dump.xml"; then
             return 0
         fi
         sleep 2
@@ -65,7 +92,11 @@ import xml.etree.ElementTree as ET
 
 path, label = sys.argv[1], sys.argv[2]
 best = None
-for node in ET.parse(path).iter("node"):
+try:
+    root = ET.parse(path)
+except ET.ParseError:
+    sys.exit(1)
+for node in root.iter("node"):
     if label not in (node.get("text"), node.get("content-desc")):
         continue
     match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
@@ -96,14 +127,24 @@ shot() {
 }
 
 # Clear any first-run sheet standing between launch and the tab bar.
+# Seeded prefs should make this a no-op; the welcome-page path below is
+# the fallback if seeding ever stops working.
 dismiss_first_run() {
     local round label
-    for round in 1 2 3; do
+    for round in 1 2 3 4; do
         dump || return 0
         if tap_point "Home" >/dev/null; then
             return 0
         fi
-        for label in "Continue" "Get started" "Skip" "Not now" "Allow" "Done"; do
+        if tap_point "Your name" >/dev/null; then
+            # Welcome name page: Next stays disabled until a name is in.
+            tap_label "Your name" || return 0
+            adb shell input text "Friday"
+            sleep 2
+            tap_label "Next" || return 0
+            continue
+        fi
+        for label in "Skip sign in" "Continue" "Get started" "Skip" "Not now" "Allow" "Done"; do
             if tap_label "$label"; then
                 break
             fi
