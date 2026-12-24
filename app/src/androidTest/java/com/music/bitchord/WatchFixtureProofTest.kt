@@ -140,13 +140,18 @@ class WatchFixtureProofTest {
                 Log.w(TAG, "watch-fixture: screenshot unavailable, first-frame latch still counts")
             }
 
+            // watch-fixture-assert: is the explicit marker
+            // classify-verdict.sh reserves fixture-fail for — only
+            // these first-frame/decoder asserts may carry it, so a
+            // runner/setup failure is never read as a decode failure.
             assertTrue(
-                "no first frame within 30s (error=${playerError.get()}, " +
+                "watch-fixture-assert: no first frame within 30s " +
+                    "(error=${playerError.get()}, " +
                     "decoder=${videoSize.get()?.width}x${videoSize.get()?.height})",
                 rendered && playerError.get() == null,
             )
-            assertEquals(320, videoSize.get()?.width)
-            assertEquals(180, videoSize.get()?.height)
+            assertEquals("watch-fixture-assert: decoder width", 320, videoSize.get()?.width)
+            assertEquals("watch-fixture-assert: decoder height", 180, videoSize.get()?.height)
             Log.i(TAG, "watch-fixture: PASS first frame rendered from local fixture")
         } finally {
             // Release even when an assert throws (Friday's caveat on

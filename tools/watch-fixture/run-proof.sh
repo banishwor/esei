@@ -20,9 +20,14 @@
 #
 # Every run writes watch-fixture-summary.txt with one category, so a
 # failure is read by kind, not as a blanket fixture failure:
-#   pass / fixture-fail / install-fail / guest-died / instrument-fail /
+#   pass / fixture-fail / install-fail / guest-died / runner-fail /
+#   runner-timeout /
 #   build-or-connected-fail (local fallback only; CI compile fails in its
 #   own step before the emulator boots and never reaches this script)
+# fixture-fail is reserved for the test's explicit first-frame/decoder
+# assertion (classify-verdict.sh, mock-tested by
+# test-classify-verdict.sh); runner startup/crash is runner-fail,
+# timeout (124) is runner-timeout — neither proves anything about decode.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 OUT="${1:-watch-fixture-proof}"
@@ -31,7 +36,7 @@ TEST_APK="${3:-}"
 mkdir -p "$OUT"
 SUMMARY="$OUT/watch-fixture-summary.txt"
 
-category="instrument-fail"
+category="runner-fail"
 status=1
 finish() {
     {
@@ -74,6 +79,8 @@ if [ -n "$APP_APK" ] && [ -n "$TEST_APK" ]; then
         >"$OUT/watch-fixture-instrument.txt" 2>&1
     instrument_status=$?
     cat "$OUT/watch-fixture-instrument.txt"
+    # Capture guest state before pull/uninstall attempts muddy it.
+    device_state="$(adb get-state 2>/dev/null || echo gone)"
 
     # Pull the still BEFORE uninstalling: uninstall deletes the app's
     # external-files dir the screenshot lives in.
@@ -82,20 +89,13 @@ if [ -n "$APP_APK" ] && [ -n "$TEST_APK" ]; then
     adb uninstall com.dev.bitchord.test >/dev/null 2>&1 || true
     adb uninstall com.dev.bitchord >/dev/null 2>&1 || true
 
-    if grep -q "OK (1 test)" "$OUT/watch-fixture-instrument.txt"; then
-        category="pass"; status=0
-    elif grep -qE "FAILURES|AssertionError|INSTRUMENTATION_FAILED" \
-            "$OUT/watch-fixture-instrument.txt"; then
-        category="fixture-fail"; status=1
-    elif [ "$(adb get-state 2>/dev/null || echo gone)" != "device" ] \
-            || grep -qiE "device not found|device offline|connection refused" \
-            "$OUT/watch-fixture-instrument.txt"; then
-        # Guest death before/without a fixture verdict proves nothing
-        # about surface/decode — keep it its own category.
-        category="guest-died"; status=1
+    category="$(tools/watch-fixture/classify-verdict.sh \
+        "$OUT/watch-fixture-instrument.txt" "$device_state" "$instrument_status")"
+    if [ "$category" = "pass" ]; then
+        status=0
     else
-        category="instrument-fail"; status=1
-        echo "am instrument exit=$instrument_status with no parseable verdict"
+        status=1
+        echo "am instrument exit=$instrument_status device=$device_state category=$category"
     fi
 else
     ./gradlew connectedDevDebugAndroidTest \

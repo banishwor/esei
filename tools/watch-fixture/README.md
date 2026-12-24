@@ -24,9 +24,9 @@ surface/decode:
 | Category | Meaning |
 |---|---|
 | `pass` | First frame rendered from the local fixture. Proves basic decode/rendering on this emulator only — not the watch-page lifecycle, resolve, or continuous playback (phone proof). |
-| `fixture-fail` | The test ran and its first-frame/decoder assert failed. |
+| `fixture-fail` | The test ran and its explicit first-frame/decoder assert failed (`watch-fixture-assert:` marker). The only category that is surface/decode evidence. |
 | `guest-died` | Emulator died before/without a fixture verdict. Proves nothing about decode; do not read as a surface failure. |
-| `install-fail` / `instrument-fail` | Harness problem, not a fixture verdict. |
+| `install-fail` / `runner-fail` / `runner-timeout` | Harness/runner problem (runner could not start or crashed, generic test failure, or instrument timeout 124 with device alive). No frame was necessarily attempted — not a fixture verdict. |
 | (workflow build step fails) | Compile failure, before the emulator ever boots. |
 
 | Fixture proof | Screenshot walk | Meaning |

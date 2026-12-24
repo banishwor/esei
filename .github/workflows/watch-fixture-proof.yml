@@ -29,7 +29,12 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - run: chmod +x gradlew tools/watch-fixture/run-proof.sh
+      - run: chmod +x gradlew tools/watch-fixture/run-proof.sh tools/watch-fixture/classify-verdict.sh tools/watch-fixture/test-classify-verdict.sh
+
+      # Parser mock-log tests before anything expensive: a runner
+      # failure must never be classified as a decoder failure.
+      - name: Test verdict classifier (mock logs)
+        run: tools/watch-fixture/test-classify-verdict.sh
 
       # Build BOTH APKs before the emulator boots, then stop the
       # daemons: connectedDevDebugAndroidTest inside the emulator step
