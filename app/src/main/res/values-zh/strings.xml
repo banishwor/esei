@@ -23,6 +23,8 @@
     <string name="library">资料库</string>
     <string name="radio">电台</string>
     <string name="video">视频</string>
+    <string name="video_shelf_most_searched">搜索最多</string>
+    <string name="video_shelf_new_manipuri">最新曼尼普尔歌曲</string>
     <string name="home">首页</string>
     <string name="play">播放</string>
     <string name="explore">探索</string>

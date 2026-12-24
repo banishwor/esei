@@ -26,6 +26,8 @@
     <string name="library">ספרייה</string>
     <string name="radio">רדיו</string>
     <string name="video">וידאו</string>
+    <string name="video_shelf_most_searched">המחופש ביותר</string>
+    <string name="video_shelf_new_manipuri">שירים מניפוריים חדשים</string>
     <string name="home">בית</string>
     <string name="play">הפעלה</string>
     <string name="explore">גלה</string>

@@ -24,6 +24,8 @@
     <string name="library">लाइब्रेरी</string>
     <string name="radio">रेडियो</string>
     <string name="video">वीडियो</string>
+    <string name="video_shelf_most_searched">सबसे अधिक खोजा गया</string>
+    <string name="video_shelf_new_manipuri">नए मणिपुरी गाने</string>
     <string name="home">होम</string>
     <string name="play">चलाएं</string>
     <string name="explore">एक्सप्लोर करें</string>

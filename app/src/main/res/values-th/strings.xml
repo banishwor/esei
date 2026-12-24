@@ -23,6 +23,8 @@
     <string name="library">คลังเพลง</string>
     <string name="radio">วิทยุ</string>
     <string name="video">วิดีโอ</string>
+    <string name="video_shelf_most_searched">ค้นหามากที่สุด</string>
+    <string name="video_shelf_new_manipuri">เพลงมณีปุระใหม่</string>
     <string name="home">หน้าแรก</string>
     <string name="play">เล่น</string>
     <string name="explore">สำรวจ</string>

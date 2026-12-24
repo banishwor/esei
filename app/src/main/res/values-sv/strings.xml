@@ -1299,6 +1299,8 @@
     <string name="version_switch_in_party">Alla i Lyssna tillsammans hör samma version</string>
     <string name="radio">Radio</string>
     <string name="video">Video</string>
+    <string name="video_shelf_most_searched">Mest sökta</string>
+    <string name="video_shelf_new_manipuri">Nya manipuri-låtar</string>
     <string name="automix_overview">Automix-översikt</string>
     <string name="episodes">Avsnitt</string>
     <string name="youtube_premium_audio">YouTube Premium-ljud</string>

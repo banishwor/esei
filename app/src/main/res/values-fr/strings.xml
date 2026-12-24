@@ -25,6 +25,8 @@
     <string name="library">Bibliothèque</string>
     <string name="radio">Radio</string>
     <string name="video">Vidéo</string>
+    <string name="video_shelf_most_searched">Plus recherché</string>
+    <string name="video_shelf_new_manipuri">Nouvelles chansons manipuri</string>
     <string name="home">Accueil</string>
     <string name="play">Lecture</string>
     <string name="explore">Explorer</string>
