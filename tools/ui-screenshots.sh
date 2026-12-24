@@ -329,6 +329,17 @@ watch_page_shot() {
             outcome="emulator gone before first frame"
             break
         fi
+        # get-state is host-side: it said "device" for the whole 30s
+        # on PR #9 while the guest log had already stopped ~200ms
+        # after the tap. A bounded shell heartbeat every 5s tells a
+        # frozen guest from a slow resolve in the artifact either way.
+        if [ $((waited % 5)) -eq 4 ]; then
+            if timeout 3 adb shell echo alive >/dev/null 2>&1; then
+                echo "watch: guest heartbeat ok at ${waited}s" >>"$OUT/$1-logcat.txt"
+            else
+                echo "watch: guest heartbeat FAILED at ${waited}s" >>"$OUT/$1-logcat.txt"
+            fi
+        fi
         sleep 1
         waited=$((waited + 1))
     done
