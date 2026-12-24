@@ -2,7 +2,9 @@ package com.music.bitchord
 
 import com.music.bitchord.data.VideoFeed
 import com.music.bitchord.data.model.EntityType
+import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.SearchHistoryEntity
+import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.ShelfLayout
 import com.music.bitchord.data.model.Song
 import org.junit.Assert.assertEquals
@@ -169,6 +171,38 @@ class VideoFeedTest {
         assertTrue(!VideoFeed.isThin((1..5).map { song("v$it") }))
         // Shorts don't count toward standing alone.
         assertTrue(VideoFeed.isThin((1..9).map { song("s$it", duration = "0:30") }))
+    }
+
+    @Test
+    fun watchQueueIsFeedOrderFromTheTappedCard() {
+        val shelves = assemble(
+            mostSearched = listOf(entity("a")),
+            recent = listOf(song("b")),
+            defaults = listOf(song("c"), song("d")),
+        )
+        val (queue, index) = VideoFeed.watchQueue(shelves, "b")!!
+        assertEquals(listOf("a", "b", "c", "d"), queue.map { it.videoId })
+        assertEquals(1, index)
+        // Up next is what followed the tapped card in the feed.
+        assertEquals(listOf("c", "d"), queue.drop(index + 1).map { it.videoId })
+        assertTrue(queue.all { it.isVideo })
+        assertEquals(null, VideoFeed.watchQueue(shelves, "missing"))
+    }
+
+    @Test
+    fun watchQueueCarriesEachCardsOwnType() {
+        // A card the feed did not confirm as a video stays not-a-video
+        // in the queue; queueing must not relabel it.
+        val shelf = HomeShelf(
+            title = "Mixed",
+            items = listOf(
+                ShelfItem("Video", "Artist", null, "v", null, isVideo = true),
+                ShelfItem("Catalogue", "Artist", null, "c", null, isVideo = false),
+            ),
+            layout = ShelfLayout.VIDEO,
+        )
+        val (queue, _) = VideoFeed.watchQueue(listOf(shelf), "v")!!
+        assertEquals(listOf(true, false), queue.map { it.isVideo })
     }
 
     @Test

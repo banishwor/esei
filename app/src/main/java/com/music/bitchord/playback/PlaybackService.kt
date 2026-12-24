@@ -4873,6 +4873,11 @@ class PlaybackService : MediaLibraryService() {
         alreadyAudible: Boolean = false,
     ) {
         val exoPlayer = player ?: return
+        // The watch-context flag follows the queue marker before anything
+        // below judges this row: conversion, AutoPlay's video choice and
+        // the picture all read it. A non-watch row ends the context; an
+        // Audio-only latch on a watch queue survives its Up-next rows.
+        MusicOnlyPlayback.onCurrentSong(mediaItem?.toSong())
         // Another song: Karaoke goes off, and [syncKaraoke] below takes the cut out.
         if (AppSettings.karaokeEnabled.value && karaokeSongId != null && mediaItem?.mediaId != karaokeSongId) {
             AppSettings.karaokeEnabled.value = false

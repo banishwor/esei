@@ -109,6 +109,34 @@ object VideoFeed {
         return shelves.dedupedByVideoId()
     }
 
+    /**
+     * The watch page's queue: every feed card in shelf order, so Up
+     * next is what the feed showed after the tapped card, and AutoPlay
+     * carries on with related videos past the end. Cards are already
+     * deduped across shelves by [assemble]; the tapped card's index is
+     * where playback starts. Null when the card is not in the feed.
+     */
+    fun watchQueue(shelves: List<HomeShelf>, tappedVideoId: String): Pair<List<Song>, Int>? {
+        val songs = shelves.flatMap { shelf ->
+            shelf.items.mapNotNull { item ->
+                item.videoId?.let { videoId ->
+                    Song(
+                        videoId = videoId,
+                        title = item.title,
+                        artist = item.subtitle,
+                        thumbnailUrl = item.thumbnailUrl,
+                        // The card's own type, never assumed: a row the
+                        // feed could not confirm as a video must not
+                        // become one by being queued from here.
+                        isVideo = item.isVideo,
+                    )
+                }
+            }
+        }
+        val index = songs.indexOfFirst { it.videoId == tappedVideoId }
+        return if (index < 0) null else songs to index
+    }
+
     private fun shelf(title: String, songs: List<Song>, limit: Int): HomeShelf? {
         val items = songs.filter(::isPlayableHere).take(limit).map { song ->
             ShelfItem(

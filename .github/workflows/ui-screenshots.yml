@@ -39,6 +39,15 @@ jobs:
       - name: Build the dev APK
         run: ./gradlew assembleDevDebug
 
+      # The build's daemons hold gigabytes the emulator then wants:
+      # on PR #9 the guest went silent ~200ms after the watch tap
+      # (first playback + first video surface, before any stream
+      # opened) and the emulator process was gone a minute later,
+      # twice, while the Gradle/Kotlin daemons sat idle beside it.
+      # Stop them so the walk gets the whole runner.
+      - name: Stop build daemons before the emulator
+        run: ./gradlew --stop || true
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -56,6 +65,13 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
+          # Not the action defaults (2 cores, 2560MB): the tab walk
+          # alone averaged ~300ms a frame on swiftshader, and the
+          # watch page adds first playback, stream resolution and a
+          # video surface on top. 4 cores / 4096MB is the size the
+          # runner can give once the build daemons are stopped.
+          cores: 4
+          ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           # One line on purpose: android-emulator-runner runs each script
           # line in its own shell, so a variable set on one line is empty
@@ -70,6 +86,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ui-screenshots-${{ github.sha }}
-          path: ui-screenshots/*.png
+          path: |
+            ui-screenshots/*.png
+            ui-screenshots/*-logcat.txt
           if-no-files-found: error
           retention-days: 14

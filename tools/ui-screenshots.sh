@@ -16,6 +16,10 @@
 # can land on main before the Radio card itself does and starts proving
 # the pushed page as soon as the card branch updates from main.
 #
+# On Video it taps the first card of the default shelf and shoots the
+# pushed watch page (Phase 1C), asserting "Up next" and "Audio only"
+# appeared, then Back returns to the feed; normal and font130.
+#
 # The tab set is Home, Explore, Video, Library, Search (Phase 1A tab
 # swap); Radio has no tab and is reached only from the Explore card, so
 # it is never tapped as a tab here (the bottom-most "Radio" node would
@@ -68,6 +72,30 @@ else
 fi
 rm -f "$OUT/.bitchord_settings.xml"
 
+# Hold the picture at 240p for the walk. Auto opens at 1080p, and this
+# emulator renders with swiftshader: software-decoding and compositing
+# a 1080p TextureView killed the emulator itself on the watch page
+# (PR #9, twice: screencap hung, emulator-5554 gone, 0-byte PNG) while
+# every non-video shot was fine. 240p is still the real picture path —
+# same surface, same decode — at a size the software renderer survives.
+# Key is MusicVideoEngine's (music_video prefs, "quality").
+seed_video_quality() {
+    local xml='<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><int name="quality" value="240" /></map>'
+    printf '%s' "$xml" >"$OUT/.music_video.xml"
+    adb push "$OUT/.music_video.xml" /data/local/tmp/music_video.xml >/dev/null 2>&1 || return 1
+    adb shell run-as "$PKG" mkdir -p shared_prefs >/dev/null 2>&1 || return 1
+    adb shell run-as "$PKG" cp /data/local/tmp/music_video.xml \
+        shared_prefs/music_video.xml >/dev/null 2>&1 || return 1
+    adb shell run-as "$PKG" cat shared_prefs/music_video.xml 2>/dev/null |
+        grep -q 'quality" value="240"'
+}
+if seed_video_quality; then
+    echo "seeded held video quality 240p for the walk"
+else
+    echo "warning: could not seed held video quality; watch shot may kill the emulator"
+fi
+rm -f "$OUT/.music_video.xml"
+
 # Pre-grant so no permission dialog sits over the first screen.
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
 adb shell pm grant "$PKG" android.permission.READ_MEDIA_AUDIO || true
@@ -82,10 +110,13 @@ launch() {
 }
 
 dump() {
+    # Bounded: uiautomator waits for UI idle, which a playing video
+    # surface may never give it (PR #9: the dump after the watch tap
+    # never returned). A hung dump must fail this shot, not the job.
     local try
     for try in 1 2 3; do
-        if adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 &&
-            adb exec-out cat /sdcard/window_dump.xml >"$OUT/.dump.xml" 2>/dev/null &&
+        if timeout 25 adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 &&
+            timeout 15 adb exec-out cat /sdcard/window_dump.xml >"$OUT/.dump.xml" 2>/dev/null &&
             grep -q '<hierarchy' "$OUT/.dump.xml"; then
             return 0
         fi
@@ -176,9 +207,188 @@ radio_page_shot() {
     fi
 }
 
+# Prints "x y" for the first card under the shelf titled $1: the card
+# row sits below the shelf header, so tap a card-width in from the
+# gutter and a thumbnail's worth below the title. The watch-page
+# assertions after the tap are the proof it landed on a card.
+shelf_card_point() {
+    python3 - "$OUT/.dump.xml" "$1" <<'PYEOF'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+path, label = sys.argv[1], sys.argv[2]
+try:
+    root = ET.parse(path)
+except ET.ParseError:
+    sys.exit(1)
+width = height = 0
+title = None
+for node in root.iter("node"):
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+    if not match:
+        continue
+    x1, y1, x2, y2 = map(int, match.groups())
+    width, height = max(width, x2), max(height, y2)
+    if label in (node.get("text"), node.get("content-desc")):
+        title = (x1, y1, x2, y2)
+if title is None or not width:
+    sys.exit(1)
+# Card thumbnail centre: ~15% across, below the header by roughly a
+# header-to-thumbnail gap plus half a 16:9 card at this width.
+print(int(width * 0.15), int(title[3] + height * 0.055))
+PYEOF
+}
+
+# Picture proof for the watch page: a first-frame event rendered on
+# the watch surface itself (priority 2, non-zero size), logged by
+# onRenderedFirstFrame. A "surface claimed" line is NOT proof: claim()
+# logs it before setVideoTextureView and clears frameOn, so attachment
+# with no decoded frame would pass a gate that accepted it (Lucy,
+# PR #9) — and a thumbnail plus controls in the PNG would then pass
+# the milestone with no picture ever decoded. The log file is fresh
+# and logcat is cleared before the tap, so a matching line is a new
+# event from this entry, cold or font130 re-entry alike; re-entry
+# gets no weaker fallback.
+frame_gate() {
+    grep -Eq 'video: first frame at cap [0-9]+p on surface [1-9][0-9]*x[1-9][0-9]* at priority 2([^0-9]|$)' "$1" 2>/dev/null
+}
+
+# Synthetic check of the gate itself, run every walk: surface-claim
+# only must fail, a matching first-frame event must pass, and a frame
+# on the mini player's surface or at zero size must fail.
+frame_gate_selftest() {
+    local dir="$OUT/.frame-gate-selftest"
+    mkdir -p "$dir"
+    printf '%s\n' 'video: surface claimed at priority 2, 1080x608, loaded abc' >"$dir/surface-only.txt"
+    printf '%s\n' 'video: first frame at cap 240p on surface 1080x608 at priority 2' >"$dir/first-frame.txt"
+    printf '%s\n' 'video: first frame at cap 240p on surface 320x180 at priority 1' >"$dir/mini-frame.txt"
+    printf '%s\n' 'video: first frame at cap 240p on surface 0x0 at priority 2' >"$dir/zero-frame.txt"
+    if frame_gate "$dir/surface-only.txt"; then
+        failures+=("frame gate selftest: surface-claim-only log passed")
+    fi
+    if ! frame_gate "$dir/first-frame.txt"; then
+        failures+=("frame gate selftest: first-frame log did not pass")
+    fi
+    if frame_gate "$dir/mini-frame.txt"; then
+        failures+=("frame gate selftest: mini-player frame passed as watch frame")
+    fi
+    if frame_gate "$dir/zero-frame.txt"; then
+        failures+=("frame gate selftest: zero-size frame passed")
+    fi
+    rm -rf "$dir"
+}
+
+# From the Video feed: tap the first default-shelf card and shoot the
+# watch page as $1, asserting its Up next list and Audio only control
+# appeared (a no-op tap would shoot the feed again), then Back and
+# assert the feed returned.
+#
+# Evidence first (PR #9): the emulator died on this page three times,
+# including at held 240p, and a logcat dumped after the tap only ever
+# said "waiting for device" — the evidence died with the emulator.
+# So logcat is STREAMED to $1-logcat.txt from before the tap: whatever
+# the engine logs (held quality read, cap asked, stream size opened,
+# decoder size, first frame on which surface) is already on the
+# runner's disk if the emulator goes. The walk polls that file for
+# the first-frame line instead of sleeping blind, then pauses via the
+# media session BEFORE any dump or screencap: uiautomator waits for
+# UI idle a playing video surface may never give, and sustained
+# software decode on swiftshader is what this emulator cannot do.
+# A still frame plus the streamed first-frame line is the milestone
+# proof; continuous playback is the phone test's to prove.
+watch_page_shot() {
+    dump || { failures+=("$1: UI dump failed on Video feed"); return; }
+    local point
+    point="$(shelf_card_point "New Manipuri songs")" || {
+        failures+=("$1: default shelf not found on Video feed")
+        shot "$1"
+        return
+    }
+    adb logcat -c >/dev/null 2>&1 || true
+    {
+        echo "watch: app pid before tap: $(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
+        echo "watch: seeded prefs: $(adb shell run-as "$PKG" cat shared_prefs/music_video.xml 2>/dev/null | tr -d '\r')"
+    } >"$OUT/$1-logcat.txt"
+    timeout 180 adb logcat -v time >>"$OUT/$1-logcat.txt" 2>&1 &
+    local logcat_pid=$!
+    # shellcheck disable=SC2086
+    timeout 15 adb shell input tap $point
+    # Poll the streamed log for the first frame (or the emulator's
+    # death, which adb get-state reports) instead of a blind sleep.
+    local waited=0 outcome="no first frame within 30s"
+    while [ "$waited" -lt 30 ]; do
+        # Only a rendered first frame on the watch surface counts
+        # (frame_gate above); surface claimed never does, on the cold
+        # entry or the font130 re-entry.
+        if frame_gate "$OUT/$1-logcat.txt"; then
+            outcome="first frame rendered"
+            break
+        fi
+        if [ "$(timeout 5 adb get-state 2>/dev/null)" != "device" ]; then
+            outcome="emulator gone before first frame"
+            break
+        fi
+        # get-state is host-side: it said "device" for the whole 30s
+        # on PR #9 while the guest log had already stopped ~200ms
+        # after the tap. A bounded shell heartbeat every 5s tells a
+        # frozen guest from a slow resolve in the artifact either way.
+        if [ $((waited % 5)) -eq 4 ]; then
+            if timeout 3 adb shell echo alive >/dev/null 2>&1; then
+                echo "watch: guest heartbeat ok at ${waited}s" >>"$OUT/$1-logcat.txt"
+            else
+                echo "watch: guest heartbeat FAILED at ${waited}s" >>"$OUT/$1-logcat.txt"
+            fi
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    echo "watch: $outcome after ${waited}s"
+    grep -E "video: (held quality|asking|opening stream|decoder size|first frame|surface claimed)" \
+        "$OUT/$1-logcat.txt" || echo "watch: no engine evidence lines in streamed logcat"
+    if [ "$outcome" != "first frame rendered" ]; then
+        failures+=("$1: $outcome (see $1-logcat.txt)")
+        kill "$logcat_pid" >/dev/null 2>&1 || true
+        return
+    fi
+    # Pause before dump/screencap, through the media session so no UI
+    # dump is needed to find the control.
+    timeout 10 adb shell cmd media_session dispatch pause >/dev/null 2>&1 || true
+    timeout 10 adb shell input keyevent 127 >/dev/null 2>&1 || true
+    sleep 2
+    shot "$1" || failures+=("$1: screencap failed or timed out on watch page")
+    dump || {
+        failures+=("$1: UI dump failed after card tap (paused)")
+        kill "$logcat_pid" >/dev/null 2>&1 || true
+        return
+    }
+    if ! tap_point "Up next" top >/dev/null || ! tap_point "Audio only" top >/dev/null; then
+        failures+=("$1: card tap did not open watch page (no Up next / Audio only)")
+        kill "$logcat_pid" >/dev/null 2>&1 || true
+        return
+    fi
+    {
+        echo "watch: app pid after tap: $(timeout 10 adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
+        timeout 15 adb shell dumpsys media_session 2>/dev/null | grep -A3 -i "state=" | head -20
+    } >>"$OUT/$1-logcat.txt" 2>&1
+    kill "$logcat_pid" >/dev/null 2>&1 || true
+    echo "logcat: $1-logcat.txt ($(stat -c%s "$OUT/$1-logcat.txt" 2>/dev/null || echo 0) bytes, streamed)"
+    tap_label "Back" top || { failures+=("$1: Back tap failed on watch page"); return; }
+    dump || { failures+=("$1: UI dump failed after Back tap"); return; }
+    if tap_point "Audio only" top >/dev/null; then
+        failures+=("$1: Back did not return to Video feed")
+    fi
+}
+
 shot() {
-    adb exec-out screencap -p >"$OUT/$1.png"
-    echo "shot: $1.png"
+    # Bounded: a screencap that hangs (live video surface, software
+    # renderer) must fail this shot, not eat the job's timeout.
+    if timeout 30 adb exec-out screencap -p >"$OUT/$1.png"; then
+        echo "shot: $1.png"
+    else
+        echo "shot failed: $1.png"
+        return 1
+    fi
 }
 
 # Clear any first-run sheet standing between launch and the tab bar.
@@ -207,6 +417,8 @@ dismiss_first_run() {
     done
 }
 
+frame_gate_selftest
+
 launch
 dismiss_first_run
 shot "00-launch"
@@ -220,6 +432,9 @@ for tab in Home Explore Video Library Search; do
         # the next tab tap clears the pushed page again.
         if [ "$tab" = "Explore" ]; then
             radio_page_shot "radio-page"
+        fi
+        if [ "$tab" = "Video" ]; then
+            watch_page_shot "watch-page"
         fi
     else
         echo "tab not found: $tab"
@@ -244,7 +459,12 @@ if tap_label "Explore"; then
 else
     failures+=("font130: Explore not found")
 fi
-if tap_label "Video"; then shot "video-font130"; else failures+=("font130: Video not found"); fi
+if tap_label "Video"; then
+    shot "video-font130"
+    watch_page_shot "watch-page-font130"
+else
+    failures+=("font130: Video not found")
+fi
 adb shell settings put system font_scale 1.0
 
 rm -f "$OUT/.dump.xml"

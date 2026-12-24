@@ -67,6 +67,41 @@ class PresentationMenuTest {
     }
 
     @Test
+    fun `watch context follows the queue marker across up next rows`() {
+        var context = WatchContext().enter()
+        assertTrue(context.active)
+        // Leaving the page changes nothing; the next watch row keeps it.
+        context = context.onCurrent(isWatchRow = true)
+        assertTrue(context.active)
+        // A non-watch track ends it.
+        context = context.onCurrent(isWatchRow = false)
+        assertFalse(context.active)
+        // A restored watch queue re-enters on its first row.
+        assertTrue(context.onCurrent(isWatchRow = true).active)
+    }
+
+    @Test
+    fun `audio only latches for the watch queue until a fresh watch tap`() {
+        var context = WatchContext().enter().audioOnly()
+        assertFalse(context.active)
+        // The next Up-next row must not turn the picture back on.
+        context = context.onCurrent(isWatchRow = true)
+        assertFalse(context.active)
+        // Tapping a video to watch again is the way back.
+        assertTrue(context.enter().active)
+        // A non-watch track clears the latch.
+        val cleared = WatchContext().enter().audioOnly().onCurrent(isWatchRow = false)
+        assertTrue(cleared.onCurrent(isWatchRow = true).active)
+    }
+
+    @Test
+    fun `flipping the global mode wins over the watch context`() {
+        val context = WatchContext().enter().modeChanged()
+        assertFalse(context.active)
+        assertFalse(context.onCurrent(isWatchRow = true).active)
+    }
+
+    @Test
     fun `let go returns the track to the mode without hiding it`() {
         val letGo = PictureOverrides().watch("v").letGo("v")
         assertFalse(letGo.showsPicture("v", musicOnlyActive = true))
