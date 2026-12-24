@@ -31,6 +31,18 @@ jobs:
 
       - run: chmod +x gradlew tools/watch-fixture/run-proof.sh
 
+      # Build BOTH APKs before the emulator boots, then stop the
+      # daemons: connectedDevDebugAndroidTest inside the emulator step
+      # would build beside the guest and leave Gradle/Kotlin daemons
+      # holding runner memory — the host-pressure class PR #9 removed
+      # from the screenshot walk (Lucy's flag on PR #12). A compile
+      # failure here is its own category and never reaches the guest.
+      - name: Build app and test APKs
+        run: ./gradlew assembleDevDebug assembleDevDebugAndroidTest
+
+      - name: Stop build daemons before the emulator
+        run: ./gradlew --stop || true
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -51,7 +63,15 @@ jobs:
           cores: 4
           ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: ./tools/watch-fixture/run-proof.sh watch-fixture-proof
+          # One line on purpose: android-emulator-runner runs each script
+          # line in its own shell (the screenshot walk's lesson). Prefer
+          # the x86_64 app split, then universal, then any dev APK; the
+          # test APK is the single androidTest output. Fail loudly
+          # listing outputs if either is missing. run-proof.sh then only
+          # installs/instruments/pulls — no build beside the guest, and
+          # the screenshot is pulled before uninstall deletes it.
+          script: |
+            APK=$(ls app/build/outputs/apk/dev/debug/*x86_64*.apk 2>/dev/null | head -n 1); [ -n "$APK" ] || APK=$(ls app/build/outputs/apk/dev/debug/*universal*.apk 2>/dev/null | head -n 1); [ -n "$APK" ] || APK=$(ls app/build/outputs/apk/dev/debug/*.apk 2>/dev/null | head -n 1); TEST_APK=$(ls app/build/outputs/apk/androidTest/dev/debug/*.apk 2>/dev/null | head -n 1); [ -n "$APK" ] && [ -n "$TEST_APK" ] || { echo "APK lookup failed (app='$APK' test='$TEST_APK'):"; ls -R app/build/outputs/apk; exit 1; }; echo "Using app APK: $APK"; echo "Using test APK: $TEST_APK"; ./tools/watch-fixture/run-proof.sh watch-fixture-proof "$APK" "$TEST_APK"
 
       - name: Upload proof evidence
         if: always()

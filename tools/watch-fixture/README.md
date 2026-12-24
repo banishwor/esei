@@ -17,18 +17,38 @@ size, keeping a screenshot as eyeball evidence.
 
 ## Reading the result
 
+Read the category in `watch-fixture-summary.txt` first — failures are
+counted by kind, and only `fixture-fail` says anything about
+surface/decode:
+
+| Category | Meaning |
+|---|---|
+| `pass` | First frame rendered from the local fixture. Proves basic decode/rendering on this emulator only — not the watch-page lifecycle, resolve, or continuous playback (phone proof). |
+| `fixture-fail` | The test ran and its first-frame/decoder assert failed. |
+| `guest-died` | Emulator died before/without a fixture verdict. Proves nothing about decode; do not read as a surface failure. |
+| `install-fail` / `instrument-fail` | Harness problem, not a fixture verdict. |
+| (workflow build step fails) | Compile failure, before the emulator ever boots. |
+
 | Fixture proof | Screenshot walk | Meaning |
 |---|---|---|
 | PASS | still dies | Surface/decode alone is fine; death needs resolve / first-playback concurrency. |
-| FAIL / guest dies | dies | Surface/decode alone is enough; watch page not implicated. |
+| fixture-fail | dies | Surface/decode alone is enough; watch page not implicated. |
 | PASS | PASS | Owed proof closed at emulator level; continuous playback stays phone test. |
 
 ## Run it
 
 - CI: dispatch **Watch Fixture Proof** (`.github/workflows/watch-fixture-proof.yml`,
-  `workflow_dispatch` only — build-first rule, not a PR gate).
-- Local emulator/device: `tools/watch-fixture/run-proof.sh [output-dir]`
-  streams logcat from before the test, so `watch-fixture:` evidence lines
-  survive a guest death.
+  `workflow_dispatch` only — build-first rule, not a PR gate). The
+  workflow builds app + test APKs and stops the Gradle/Kotlin daemons
+  before booting the emulator; the proof step only installs,
+  instruments, pulls the screenshot, and uninstalls, so no build daemon
+  holds runner memory beside the guest and the PNG is pulled before
+  uninstall can delete it.
+- Local emulator/device: `tools/watch-fixture/run-proof.sh [output-dir]
+  [app-apk test-apk]` — with both APKs it takes the same prebuilt route
+  as CI; without them it falls back to `connectedDevDebugAndroidTest`
+  (whose uninstall may delete the screenshot before the pull). Either
+  way it streams logcat from before the test, so `watch-fixture:`
+  evidence lines survive a guest death.
 - Regenerate fixture: `tools/watch-fixture/generate-fixture.sh`
   (committed fixture sha256 `3509a886797ebfb59e484286ba95680cb65107ecbadbcbc72b0762e600bd758d`).
