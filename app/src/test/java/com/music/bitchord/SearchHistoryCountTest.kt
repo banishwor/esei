@@ -6,75 +6,97 @@ import com.music.bitchord.data.settings.SearchHistory
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Most-searched ranking counts taps from the build that added the count
- * field: a stored entry from before it starts at 1, each re-tap adds one,
- * and ranking is count first, recency only to break ties.
+ * Most-searched ranking counts taps from the build that added counts.
+ * The counts live in their own preference, never in the history JSON:
+ * released builds strict-decode that JSON on a backup restore and fall
+ * back to an empty list, so its shape must stay exactly as it was.
  */
 class SearchHistoryCountTest {
 
-    private fun entity(id: String, timestamp: Long, count: Int = 1) = SearchHistoryEntity(
+    private fun entity(id: String, timestamp: Long) = SearchHistoryEntity(
         id = id,
         title = "Title $id",
         subtitle = "Artist",
         artworkUrl = null,
         entityType = EntityType.TRACK,
         timestamp = timestamp,
-        count = count,
     )
 
     @Test
-    fun `history stored before the count field decodes starting at one`() {
+    fun `old-shape history decodes under a strict reader and counts start at one`() {
         val stored = """
             [{"id":"vid1","title":"Song","subtitle":"Artist","artworkUrl":null,
               "entityType":"TRACK","timestamp":123}]
         """.trimIndent()
 
-        val decoded = Json { ignoreUnknownKeys = true }.decodeFromString(
+        // Strict Json, no ignoreUnknownKeys — the released build's reader.
+        val decoded = Json.decodeFromString(
             ListSerializer(SearchHistoryEntity.serializer()),
             stored,
         )
 
-        assertEquals(1, decoded.single().count)
+        assertEquals("vid1", decoded.single().id)
+        assertEquals(1, SearchHistory.countOf(emptyMap(), "vid1"))
     }
 
     @Test
-    fun `re-tapping bumps the count and bubbles to the top`() {
-        val current = listOf(entity("other", timestamp = 200), entity("vid1", timestamp = 100, count = 3))
+    fun `history this build writes still decodes under a strict reader`() {
+        val written = Json.encodeToString(
+            ListSerializer(SearchHistoryEntity.serializer()),
+            listOf(entity("vid1", timestamp = 123)),
+        )
+
+        assertFalse(written.contains("count"))
+        val decoded = Json.decodeFromString(
+            ListSerializer(SearchHistoryEntity.serializer()),
+            written,
+        )
+        assertEquals("vid1", decoded.single().id)
+    }
+
+    @Test
+    fun `re-tapping bubbles to the top`() {
+        val current = listOf(entity("other", timestamp = 200), entity("vid1", timestamp = 100))
 
         val recorded = SearchHistory.recorded(current, entity("VID1", timestamp = 300))
 
         assertEquals(listOf("VID1", "other"), recorded.map { it.id })
-        assertEquals(4, recorded.first().count)
         assertEquals(300L, recorded.first().timestamp)
-    }
-
-    @Test
-    fun `a first tap counts once`() {
-        val recorded = SearchHistory.recorded(emptyList(), entity("vid1", timestamp = 100, count = 0))
-
-        assertEquals(1, recorded.single().count)
     }
 
     @Test
     fun `most searched ranks by count, then recency`() {
         val current = listOf(
-            entity("recent-once", timestamp = 400, count = 1),
-            entity("often-old", timestamp = 100, count = 5),
-            entity("often-new", timestamp = 300, count = 5),
+            entity("recent-once", timestamp = 400),
+            entity("often-old", timestamp = 100),
+            entity("often-new", timestamp = 300),
         )
+        val counts = mapOf("often-old" to 5, "often-new" to 5)
 
         assertEquals(
             listOf("often-new", "often-old", "recent-once"),
-            SearchHistory.mostSearched(current, limit = 5).map { it.id },
+            SearchHistory.mostSearched(current, counts, limit = 5).map { it.id },
         )
         assertEquals(
             listOf("often-new"),
-            SearchHistory.mostSearched(current, limit = 1).map { it.id },
+            SearchHistory.mostSearched(current, counts, limit = 1).map { it.id },
         )
-        assertTrue(SearchHistory.mostSearched(current, limit = 0).isEmpty())
+        assertTrue(SearchHistory.mostSearched(current, counts, limit = 0).isEmpty())
+    }
+
+    @Test
+    fun `counts prune to the retained history`() {
+        val counts = mapOf("vid1" to 3, "gone" to 9, "other" to 2)
+
+        assertEquals(
+            mapOf("vid1" to 3, "other" to 2),
+            SearchHistory.prunedCounts(counts, listOf(entity("VID1", 1), entity("other", 2))),
+        )
+        assertTrue(SearchHistory.prunedCounts(counts, emptyList()).isEmpty())
     }
 }

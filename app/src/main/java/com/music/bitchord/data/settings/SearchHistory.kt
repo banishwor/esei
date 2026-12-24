@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import com.music.bitchord.data.model.SearchHistoryEntity
@@ -29,16 +30,32 @@ object SearchHistory {
 
     private lateinit var prefs: SharedPreferences
 
-    // Unknown keys are ignored so a field added by a newer build (count, for
-    // one) does not make the whole stored list unreadable to an older one.
+    // Unknown keys are ignored so a field added by a newer build does not
+    // make the whole stored list unreadable to this one. (The reverse — an
+    // older released build reading this build's list — is why tap counts
+    // live in their own preference below, never in the history JSON.)
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = ListSerializer(SearchHistoryEntity.serializer())
     private val addonSerializer = ListSerializer(String.serializer())
+    private val countsSerializer = MapSerializer(String.serializer(), Int.serializer())
 
     private val _recent = MutableStateFlow<List<SearchHistoryEntity>>(emptyList())
 
     /** Most recent first. */
     val recent: StateFlow<List<SearchHistoryEntity>> = _recent.asStateFlow()
+
+    /**
+     * Tap counts by lower-cased entity id, for most-searched ranking.
+     *
+     * Kept apart from [KEY_HISTORY] on purpose: that JSON's shape is what
+     * released builds strict-decode on a backup restore, so a new field in
+     * it would make their Recent Searches come back empty. A separate
+     * preference is simply ignored by those builds. An id with no entry
+     * here counts as 1 — being in the history means it was tapped at
+     * least once — so ranking accumulates from the build that added
+     * counts, with no invented history behind it.
+     */
+    private var counts: Map<String, Int> = emptyMap()
 
     private val _addonRecent = MutableStateFlow<List<String>>(emptyList())
 
@@ -82,6 +99,15 @@ object SearchHistory {
             json.decodeFromString(serializer, prefs.getString(KEY_HISTORY, null) ?: "[]")
                 .map { it.withCorrectedType() }
         }.getOrDefault(emptyList())
+        // Pruned to the restored history: a backup from before counts
+        // existed leaves every entry at the implicit 1, and counts for
+        // entries the backup doesn't carry don't linger.
+        counts = prunedCounts(
+            runCatching {
+                json.decodeFromString(countsSerializer, prefs.getString(KEY_COUNTS, null) ?: "{}")
+            }.getOrDefault(emptyMap()),
+            _recent.value,
+        )
         _addonRecent.value = runCatching {
             json.decodeFromString(addonSerializer, prefs.getString(KEY_ADDON_HISTORY, null) ?: "[]")
         }.getOrDefault(emptyList())
@@ -89,58 +115,81 @@ object SearchHistory {
 
     /**
      * Records [entity], or moves it back to the top if it's already there.
-     * Matching is by id so re-tapping an existing entity updates its timestamp
-     * and adds one to its [SearchHistoryEntity.count].
+     * Matching is by id so re-tapping an existing entity updates its
+     * timestamp and adds one to its tap count.
      */
     fun record(entity: SearchHistoryEntity) {
-        save(recorded(_recent.value, entity))
+        val current = _recent.value
+        val updated = recorded(current, entity)
+        // An entry already in the history but with no stored count was
+        // tapped once before counts existed, so its re-tap makes two.
+        val base = counts[entity.id.lowercase()]
+            ?: if (current.any { it.id.equals(entity.id, ignoreCase = true) }) 1 else 0
+        val updatedCounts = prunedCounts(counts + (entity.id.lowercase() to base + 1), updated)
+        save(updated, updatedCounts)
     }
 
-    /** [current] with [entity] recorded at the top, its count carried over and bumped. */
+    /** [current] with [entity] recorded at the top. */
     internal fun recorded(
         current: List<SearchHistoryEntity>,
         entity: SearchHistoryEntity,
     ): List<SearchHistoryEntity> {
-        val existing = current.firstOrNull { it.id.equals(entity.id, ignoreCase = true) }
-        val counted = entity.copy(
-            count = if (existing != null) existing.count + 1 else entity.count.coerceAtLeast(1),
-        )
         val deduped = current.filterNot { it.id.equals(entity.id, ignoreCase = true) }
-        return (listOf(counted) + deduped).take(MAX_ENTRIES)
+        return (listOf(entity) + deduped).take(MAX_ENTRIES)
+    }
+
+    /** How many times [id] has been tapped; no stored count means once. */
+    internal fun countOf(counts: Map<String, Int>, id: String): Int =
+        counts[id.lowercase()] ?: 1
+
+    /** [counts] with only the ids still in [retained] — eviction, remove and clear all prune through here. */
+    internal fun prunedCounts(
+        counts: Map<String, Int>,
+        retained: List<SearchHistoryEntity>,
+    ): Map<String, Int> {
+        val ids = retained.mapTo(HashSet()) { it.id.lowercase() }
+        return counts.filterKeys { it in ids }
     }
 
     /**
      * The [limit] most-searched entities, most tapped first; ties go to the
-     * most recently tapped. Counts only accumulate from the build that added
-     * [SearchHistoryEntity.count], so early on this is close to recency.
+     * most recently tapped. Counts only accumulate from the build that
+     * added them, so early on this is close to recency.
      */
     fun mostSearched(limit: Int = 5): List<SearchHistoryEntity> =
-        mostSearched(_recent.value, limit)
+        mostSearched(_recent.value, counts, limit)
 
     internal fun mostSearched(
         current: List<SearchHistoryEntity>,
+        counts: Map<String, Int>,
         limit: Int,
     ): List<SearchHistoryEntity> {
         if (limit <= 0) return emptyList()
         return current
             .sortedWith(
-                compareByDescending<SearchHistoryEntity> { it.count }
+                compareByDescending<SearchHistoryEntity> { countOf(counts, it.id) }
                     .thenByDescending { it.timestamp },
             )
             .take(limit)
     }
 
     fun remove(id: String) {
-        save(_recent.value.filterNot { it.id.equals(id, ignoreCase = true) })
+        val updated = _recent.value.filterNot { it.id.equals(id, ignoreCase = true) }
+        save(updated, prunedCounts(counts, updated))
     }
 
-    fun clear() = save(emptyList())
+    fun clear() = save(emptyList(), emptyMap())
 
-    private fun save(value: List<SearchHistoryEntity>) {
+    private fun save(value: List<SearchHistoryEntity>, updatedCounts: Map<String, Int>) {
         _recent.value = value
-        prefs.edit().putString(KEY_HISTORY, json.encodeToString(serializer, value)).apply()
+        counts = updatedCounts
+        prefs.edit()
+            .putString(KEY_HISTORY, json.encodeToString(serializer, value))
+            .putString(KEY_COUNTS, json.encodeToString(countsSerializer, updatedCounts))
+            .apply()
     }
 
     private const val KEY_HISTORY = "search_history"
+    private const val KEY_COUNTS = "search_history_counts"
     private const val KEY_ADDON_HISTORY = "addon_search_history"
 }

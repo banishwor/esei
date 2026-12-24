@@ -24,15 +24,6 @@ data class SearchHistoryEntity(
     val entityType: EntityType,
     /** Timestamp (epoch millis) — updated on each re-tap to bubble it to the top. */
     val timestamp: Long = System.currentTimeMillis(),
-    /**
-     * How many times this entity has been tapped from search.
-     *
-     * Entries stored before this field existed decode as 1 — being in the
-     * history means they were tapped at least once — so most-searched
-     * ranking accumulates from the build that added the field, with no
-     * invented history behind it.
-     */
-    val count: Int = 1,
 )
 
 enum class EntityType {
