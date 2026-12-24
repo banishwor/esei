@@ -212,6 +212,49 @@ class VideoFeedTest {
     }
 
     @Test
+    fun watchQueuePutsSameChannelFirstAfterTheTappedCard() {
+        fun card(id: String, artist: String) =
+            ShelfItem("Title $id", artist, null, id, null, isVideo = true, durationText = "3:30")
+        val shelf = HomeShelf(
+            title = "Feed",
+            items = listOf(
+                card("before", "Sana"),
+                card("tapped", "Sana - Topic"),
+                card("other1", "Leima"),
+                card("same1", "sana"),
+                card("other2", "Thoibi"),
+                card("same2", "Sana • 12K views"),
+            ),
+            layout = ShelfLayout.VIDEO,
+        )
+        val (queue, index) = VideoFeed.watchQueue(listOf(shelf), "tapped")!!
+        assertEquals(1, index)
+        // Before the tapped card: feed order untouched. After it:
+        // same channel first (Topic suffix, case and view tail all
+        // fold to one channel), stable within each group.
+        assertEquals(
+            listOf("before", "tapped", "same1", "same2", "other1", "other2"),
+            queue.map { it.videoId },
+        )
+        // The stated length rides into the queue for the duration chip.
+        assertTrue(queue.all { it.durationText == "3:30" })
+    }
+
+    @Test
+    fun watchQueueBlankCreditReordersNothing() {
+        fun card(id: String, artist: String) =
+            ShelfItem("Title $id", artist, null, id, null, isVideo = true)
+        val shelf = HomeShelf(
+            title = "Feed",
+            items = listOf(card("tapped", ""), card("blank", ""), card("named", "Sana")),
+            layout = ShelfLayout.VIDEO,
+        )
+        val (queue, _) = VideoFeed.watchQueue(listOf(shelf), "tapped")!!
+        // Unknown channels are not one channel: feed order stands.
+        assertEquals(listOf("tapped", "blank", "named"), queue.map { it.videoId })
+    }
+
+    @Test
     fun defaultQueryIsLastMonth() {
         assertEquals("Manipur Song after:2026-11-24", VideoFeed.defaultQuery("2026-12-24"))
         assertEquals("Manipur Song after:2025-12-28", VideoFeed.defaultQuery("2026-01-31"))

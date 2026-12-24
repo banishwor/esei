@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -357,68 +356,36 @@ fun VideoWatchScreen(
                             }
                         }
                     }
-                    item(key = "up-next-header") {
-                        Text(
-                            text = sharedStringResource(Res.string.up_next),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(top = 18.dp, bottom = 10.dp),
-                        )
+                    if (upNext.isNotEmpty()) {
+                        item(key = "up-next-header") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(top = 18.dp, bottom = 10.dp),
+                            ) {
+                                Text(
+                                    text = sharedStringResource(Res.string.up_next),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = upNext.size.toString(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                     itemsIndexed(
                         upNext,
                         key = { index, item -> "$index-${item.videoId}" },
                     ) { index, item ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onUpNextClick(index) }
-                                .padding(bottom = 14.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(128.dp)
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                            ) {
-                                AsyncImage(
-                                    model = item.thumbnailUrl,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (item.artist.isNotBlank()) {
-                                    Text(
-                                        text = item.artist,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            if (onUpNextLongPress != null) {
-                                IconButton(onClick = { onUpNextLongPress(item) }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MoreVert,
-                                        contentDescription = "$moreLabel: ${item.title}",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
+                        WatchUpNextRow(
+                            item = item,
+                            moreLabel = moreLabel,
+                            onClick = { onUpNextClick(index) },
+                            onMore = onUpNextLongPress,
+                        )
                     }
                     item(key = "tail") { Spacer(Modifier.height(8.dp)) }
                 }
