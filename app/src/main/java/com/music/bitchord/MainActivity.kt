@@ -388,6 +388,7 @@ import com.music.bitchord.data.settings.LibraryViewType
 import com.music.bitchord.data.settings.LocalMusicSort
 import com.music.bitchord.ui.screens.HomeScreen
 import com.music.bitchord.ui.screens.MixesScreen
+import com.music.bitchord.ui.screens.VideoPlaceholderScreen
 import com.music.bitchord.ui.screens.OfflineHomeScreen
 import com.music.bitchord.ui.screens.LibraryGridPage
 import com.music.bitchord.ui.screens.LibraryScreen
@@ -617,9 +618,24 @@ private fun BitChordApp(
     // and the page is a sibling of the bar rather than a child.
     val navBarScroll = rememberFloatingTabBarScrollConnection()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    // Radio pushed over Explore from its card there; the Radio tab itself is
-    // untouched until the tab swap lands.
+    // Radio pushed over Explore from its card there; Radio has no tab of
+    // its own since the Video tab took its slot (index 2).
     var showRadioPage by rememberSaveable { mutableStateOf(false) }
+    // One-time migration for the tab swap: a saved selectedTab of 2 from
+    // before the swap meant Radio, not Video, so restore that place as
+    // Explore with the Radio page pushed instead of landing on Video.
+    // The schema marker is saved alongside, so a genuine Video selection
+    // after the swap is never remapped again.
+    var tabSchema by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        if (tabSchema < 1) {
+            if (selectedTab == TAB_VIDEO) {
+                selectedTab = TAB_EXPLORE
+                showRadioPage = true
+            }
+            tabSchema = 1
+        }
+    }
     // Explore loads the first time it's shown, not at launch beside Home.
     LaunchedEffect(selectedTab) {
         if (selectedTab == TAB_EXPLORE) viewModel.onExploreShown()
@@ -1332,7 +1348,6 @@ private fun BitChordApp(
             selectedMoodGenre == null -> exploreListState
             else -> moodGenreListState
         }
-        TAB_RADIO -> mixesListState
         TAB_LIBRARY -> libraryListState
         else -> searchListState
     }
@@ -1350,7 +1365,6 @@ private fun BitChordApp(
         selectedTab == TAB_EXPLORE && showRadioPage -> MainViewModel.Feed.MIXES
         selectedTab == TAB_EXPLORE -> MainViewModel.Feed.EXPLORE
         selectedTab == TAB_LIBRARY -> MainViewModel.Feed.LIBRARY
-        selectedTab == TAB_RADIO -> MainViewModel.Feed.MIXES
         else -> null
     }
     // The lead shelf is listening history, so opening Home after playing
@@ -1452,17 +1466,18 @@ private fun BitChordApp(
     val exploreLabel = stringResource(R.string.explore)
     val libraryLabel = stringResource(R.string.library)
     val radioLabel = stringResource(R.string.radio)
+    val videoLabel = stringResource(R.string.video)
     val searchLabel = stringResource(R.string.search)
     val historyLabel = stringResource(R.string.history)
     val replayLabel = stringResource(R.string.replay)
     val queueLabel = stringResource(R.string.queue)
     val sharedLinkLabel = stringResource(R.string.shared_link)
     val openedFileLabel = stringResource(R.string.opened_file)
-    val tabs = remember(homeLabel, exploreLabel, radioLabel, libraryLabel, searchLabel) {
+    val tabs = remember(homeLabel, exploreLabel, videoLabel, libraryLabel, searchLabel) {
         listOf(
             BottomTab(homeLabel, BitChordIcons.Home),
             BottomTab(exploreLabel, BitChordIcons.TabExplore),
-            BottomTab(radioLabel, BitChordIcons.TabRadio),
+            BottomTab(videoLabel, BitChordIcons.TabVideo),
             BottomTab(libraryLabel, BitChordIcons.TabLibrary),
             BottomTab(searchLabel, BitChordIcons.TabSearch),
         )
@@ -4053,29 +4068,7 @@ private fun BitChordApp(
                                         )
                                     },
                                 )
-                                TAB_RADIO -> MixesScreen(
-                                    title = radioLabel,
-                                    state = mixesState,
-                                    signedIn = signedIn,
-                                    listState = mixesListState,
-                                    // A mix opens as the playlist it is, as its card
-                                    // does on Home and in the web player.
-                                    onItemClick = { item ->
-                                        item.browseId?.let { browseId ->
-                                            viewModel.openDetail(
-                                                browseId = browseId,
-                                                title = item.title,
-                                                subtitle = item.subtitle,
-                                                thumbnailUrl = item.thumbnailUrl,
-                                            )
-                                        }
-                                    },
-                                    onItemLongPress = onShelfLongPress,
-                                    onRetry = viewModel::loadMixes,
-                                    onSignIn = { webSession = WebSessionMode.SIGN_IN },
-                                    refreshing = MainViewModel.Feed.MIXES in refreshing,
-                                    onRefresh = { viewModel.refresh(MainViewModel.Feed.MIXES) },
-                                    pullState = mixesPull,
+                                TAB_VIDEO -> VideoPlaceholderScreen(
                                     contentPadding = listPadding,
                                 )
                                 else -> LibraryScreen(
@@ -4584,7 +4577,7 @@ private fun BitChordApp(
                     val onActiveTabTap: () -> Unit = fun() {
                         // Capture overlay state at tap time, before any navigation handler clears it.
                         if (route != null || detail != null || selectedMoodGenre != null || showRadioPage) return
-                        if (selectedTab == TAB_SEARCH) return
+                        if (selectedTab == TAB_SEARCH || selectedTab == TAB_VIDEO) return
                         haptics.play(Haptic.Select)
                         scrollJob?.cancel()
                         scrollJob = scrollScope.launch {
@@ -6928,7 +6921,7 @@ private object PlayerSheetShape : Shape {
 
 private const val TAB_HOME = 0
 private const val TAB_EXPLORE = 1
-private const val TAB_RADIO = 2
+private const val TAB_VIDEO = 2
 private const val TAB_LIBRARY = 3
 private const val TAB_SEARCH = 4
 

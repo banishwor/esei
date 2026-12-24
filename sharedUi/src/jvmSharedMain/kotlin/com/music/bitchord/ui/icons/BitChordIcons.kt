@@ -251,6 +251,38 @@ object BitChordIcons {
         ).build()
     }
 
+    /**
+     * The Video tab's glyph: a solid rounded screen with the play
+     * triangle knocked out (even-odd), in the tab family's solid weight.
+     * [TabRadio] stays for the Explore Radio card.
+     */
+    val TabVideo: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "bc_tab_video",
+            defaultWidth = 24.dp, defaultHeight = 24.dp,
+            viewportWidth = 24f, viewportHeight = 24f,
+        ).apply {
+            path(fill = stroke, pathFillType = PathFillType.EvenOdd) {
+                // Rounded screen, 2..22 x 5..19, corner radius 3.
+                moveTo(5f, 5f)
+                lineTo(19f, 5f)
+                quadTo(22f, 5f, 22f, 8f)
+                lineTo(22f, 16f)
+                quadTo(22f, 19f, 19f, 19f)
+                lineTo(5f, 19f)
+                quadTo(2f, 19f, 2f, 16f)
+                lineTo(2f, 8f)
+                quadTo(2f, 5f, 5f, 5f)
+                close()
+                // Play triangle knocked out of the screen.
+                moveTo(10f, 8.8f)
+                lineTo(15.6f, 12f)
+                lineTo(10f, 15.2f)
+                close()
+            }
+        }.build()
+    }
+
     /** A filled glyph outline in the 512-unit em box — see [TabExplore]. */
     private fun fontGlyph(name: String, pathData: String): ImageVector =
         ImageVector.Builder(
