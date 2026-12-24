@@ -3916,6 +3916,8 @@ private fun BitChordApp(
                                                 subtitle = song.artist.ifEmpty { "" },
                                                 artworkUrl = song.thumbnailUrl,
                                                 entityType = EntityType.TRACK,
+                                                isVideo = song.isVideo,
+                                                durationText = song.durationText,
                                             ))
                                             playRadio(song, QueueSource(searchLabel, PlaybackSourceType.SEARCH))
                                         }
@@ -3929,6 +3931,8 @@ private fun BitChordApp(
                                             subtitle = song.artist.ifEmpty { "" },
                                             artworkUrl = song.thumbnailUrl,
                                             entityType = EntityType.TRACK,
+                                            isVideo = song.isVideo,
+                                            durationText = song.durationText,
                                         ))
                                         playRadio(song, QueueSource(searchLabel, PlaybackSourceType.SEARCH))
                                     },
@@ -3939,6 +3943,8 @@ private fun BitChordApp(
                                             subtitle = song.artist.ifEmpty { "" },
                                             artworkUrl = song.thumbnailUrl,
                                             entityType = EntityType.TRACK,
+                                            isVideo = song.isVideo,
+                                            durationText = song.durationText,
                                         ))
                                         viewModel.loadPlaylists()
                                         playlistTarget = song

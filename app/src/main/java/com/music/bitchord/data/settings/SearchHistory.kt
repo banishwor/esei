@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -38,6 +39,7 @@ object SearchHistory {
     private val serializer = ListSerializer(SearchHistoryEntity.serializer())
     private val addonSerializer = ListSerializer(String.serializer())
     private val countsSerializer = MapSerializer(String.serializer(), Int.serializer())
+    private val videoMetaSerializer = MapSerializer(String.serializer(), VideoMeta.serializer())
 
     private val _recent = MutableStateFlow<List<SearchHistoryEntity>>(emptyList())
 
@@ -56,6 +58,22 @@ object SearchHistory {
      * counts, with no invented history behind it.
      */
     private var counts: Map<String, Int> = emptyMap()
+
+    /**
+     * What the tapped row said about a track's type and length, by
+     * lower-cased entity id, for the Video tab's personal shelf.
+     *
+     * A side preference for the same reason as [counts]: the history
+     * JSON's shape must not change under released builds. An id with no
+     * entry here is unknown — recorded before this was kept, or tapped
+     * from a row that stated no type — and unknown is never presented
+     * as a video.
+     */
+    private var videoMeta: Map<String, VideoMeta> = emptyMap()
+
+    /** A tapped track row's stated type and duration. See [videoMeta]. */
+    @Serializable
+    internal data class VideoMeta(val isVideo: Boolean, val durationText: String? = null)
 
     private val _addonRecent = MutableStateFlow<List<String>>(emptyList())
 
@@ -108,6 +126,13 @@ object SearchHistory {
             }.getOrDefault(emptyMap()),
             _recent.value,
         )
+        videoMeta = prunedMeta(
+            runCatching {
+                json.decodeFromString(videoMetaSerializer, prefs.getString(KEY_VIDEO_META, null) ?: "{}")
+            }.getOrDefault(emptyMap()),
+            _recent.value,
+        )
+        _recent.value = _recent.value.map { withStoredMeta(it, videoMeta) }
         _addonRecent.value = runCatching {
             json.decodeFromString(addonSerializer, prefs.getString(KEY_ADDON_HISTORY, null) ?: "[]")
         }.getOrDefault(emptyList())
@@ -120,13 +145,58 @@ object SearchHistory {
      */
     fun record(entity: SearchHistoryEntity) {
         val current = _recent.value
-        val updated = recorded(current, entity)
+        // A re-tap whose row states no type must not erase what an
+        // earlier tap established, and a confirmed video is not
+        // downgraded by a later row that merely didn't say.
+        val mergedMeta = mergedMeta(videoMeta[entity.id.lowercase()], entity)
+        val effective = if (mergedMeta == null) entity else entity.copy(
+            isVideo = mergedMeta.isVideo,
+            durationText = mergedMeta.durationText,
+        )
+        val updated = recorded(current, effective)
         // An entry already in the history but with no stored count was
         // tapped once before counts existed, so its re-tap makes two.
         val base = counts[entity.id.lowercase()]
             ?: if (current.any { it.id.equals(entity.id, ignoreCase = true) }) 1 else 0
         val updatedCounts = prunedCounts(counts + (entity.id.lowercase() to base + 1), updated)
-        save(updated, updatedCounts)
+        val updatedMeta = prunedMeta(
+            if (mergedMeta == null) videoMeta
+            else videoMeta + (entity.id.lowercase() to mergedMeta),
+            updated,
+        )
+        save(updated, updatedCounts, updatedMeta)
+    }
+
+    /**
+     * [stored] updated by what [entity]'s tap stated, or [stored] alone
+     * when the tap stated nothing. A confirmed video sticks: false can
+     * mean a row that simply didn't say, true cannot. Duration takes
+     * the newest stated value.
+     */
+    internal fun mergedMeta(stored: VideoMeta?, entity: SearchHistoryEntity): VideoMeta? {
+        val stated = entity.isVideo ?: return stored
+        return VideoMeta(
+            isVideo = stated || stored?.isVideo == true,
+            durationText = entity.durationText ?: stored?.durationText,
+        )
+    }
+
+    /** [entity] with its stored type/duration reattached, if any. */
+    internal fun withStoredMeta(
+        entity: SearchHistoryEntity,
+        meta: Map<String, VideoMeta>,
+    ): SearchHistoryEntity {
+        val stored = meta[entity.id.lowercase()] ?: return entity
+        return entity.copy(isVideo = stored.isVideo, durationText = stored.durationText)
+    }
+
+    /** [meta] with only the ids still in [retained], as [prunedCounts]. */
+    internal fun prunedMeta(
+        meta: Map<String, VideoMeta>,
+        retained: List<SearchHistoryEntity>,
+    ): Map<String, VideoMeta> {
+        val ids = retained.mapTo(HashSet()) { it.id.lowercase() }
+        return meta.filterKeys { it in ids }
     }
 
     /** [current] with [entity] recorded at the top. */
@@ -175,21 +245,28 @@ object SearchHistory {
 
     fun remove(id: String) {
         val updated = _recent.value.filterNot { it.id.equals(id, ignoreCase = true) }
-        save(updated, prunedCounts(counts, updated))
+        save(updated, prunedCounts(counts, updated), prunedMeta(videoMeta, updated))
     }
 
-    fun clear() = save(emptyList(), emptyMap())
+    fun clear() = save(emptyList(), emptyMap(), emptyMap())
 
-    private fun save(value: List<SearchHistoryEntity>, updatedCounts: Map<String, Int>) {
+    private fun save(
+        value: List<SearchHistoryEntity>,
+        updatedCounts: Map<String, Int>,
+        updatedMeta: Map<String, VideoMeta>,
+    ) {
         _recent.value = value
         counts = updatedCounts
+        videoMeta = updatedMeta
         prefs.edit()
             .putString(KEY_HISTORY, json.encodeToString(serializer, value))
             .putString(KEY_COUNTS, json.encodeToString(countsSerializer, updatedCounts))
+            .putString(KEY_VIDEO_META, json.encodeToString(videoMetaSerializer, updatedMeta))
             .apply()
     }
 
     private const val KEY_HISTORY = "search_history"
     private const val KEY_COUNTS = "search_history_counts"
+    private const val KEY_VIDEO_META = "search_history_video_meta"
     private const val KEY_ADDON_HISTORY = "addon_search_history"
 }

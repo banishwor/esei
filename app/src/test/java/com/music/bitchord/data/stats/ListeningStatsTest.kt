@@ -151,7 +151,13 @@ class ListeningStatsTest {
         days = emptyMap(),
     )
 
-    private fun track(id: String, last: Long, podcast: Boolean = false) = TrackEntry(
+    private fun track(
+        id: String,
+        last: Long,
+        podcast: Boolean = false,
+        video: Boolean? = null,
+        durationText: String? = null,
+    ) = TrackEntry(
         id = id,
         title = "Title $id",
         artist = "Artist",
@@ -161,6 +167,8 @@ class ListeningStatsTest {
         plays = 1,
         last = last,
         podcast = podcast,
+        video = video,
+        durationText = durationText,
     )
 
     /**
@@ -178,7 +186,7 @@ class ListeningStatsTest {
             trackBucket(
                 now,
                 listOf(
-                    track("newest", last = 300),
+                    track("newest", last = 300, video = true, durationText = "3:30"),
                     track("both-months", last = 200),
                     track("episode", last = 400, podcast = true),
                     track("no-recency", last = 0),
@@ -201,6 +209,12 @@ class ListeningStatsTest {
 
         assertEquals(listOf("newest", "last-month", "both-months"), recent.map { it.videoId })
         assertEquals("Title newest", recent.first().title)
+        // Confirmed type/duration ride along; a month recorded before
+        // they were kept reads unknown, never as a video.
+        assertTrue(recent.first().isVideo)
+        assertEquals("3:30", recent.first().durationText)
+        assertTrue(!recent[1].isVideo)
+        assertEquals(null, recent[1].durationText)
         assertEquals("art-newest", recent.first().thumbnailUrl)
         assertEquals(listOf("newest", "last-month"), ListeningStats.recentTracks(limit = 2).map { it.videoId })
         assertTrue(ListeningStats.recentTracks(limit = 0).isEmpty())
