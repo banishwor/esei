@@ -365,10 +365,22 @@ object ListenTogether {
      * The default party server this build ships pointed at, from `LISTEN_TOGETHER_SERVER`
      * in `local.properties` or build environment.
      */
-    val defaultServer: String = when (val res = parseAndNormalizeServerUrl(BuildConfig.LISTEN_TOGETHER_SERVER)) {
-        is ServerUrlValidationResult.Valid -> res.normalizedUrl
-        is ServerUrlValidationResult.Invalid -> error("Invalid BuildConfig.LISTEN_TOGETHER_SERVER: ${BuildConfig.LISTEN_TOGETHER_SERVER}")
-    }
+    /**
+     * Fallback when the build baked in no usable server (blank or invalid
+     * `LISTEN_TOGETHER_SERVER`, e.g. CI writing the property from an unset
+     * secret). Never error here: this runs at startup, so a bad build-time
+     * value must degrade to the public default, not crash on open
+     * (2026-12-24 test APK).
+     */
+    const val FALLBACK_SERVER = "https://bitchord-listen-together.onrender.com"
+
+    internal fun resolveDefaultServer(raw: String): String =
+        when (val res = parseAndNormalizeServerUrl(raw)) {
+            is ServerUrlValidationResult.Valid -> res.normalizedUrl.ifBlank { FALLBACK_SERVER }
+            is ServerUrlValidationResult.Invalid -> FALLBACK_SERVER
+        }
+
+    val defaultServer: String = resolveDefaultServer(BuildConfig.LISTEN_TOGETHER_SERVER)
 
     /**
      * The dynamic server currently determined to be healthy and available for IDLE operations.
