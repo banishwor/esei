@@ -617,6 +617,9 @@ private fun BitChordApp(
     // and the page is a sibling of the bar rather than a child.
     val navBarScroll = rememberFloatingTabBarScrollConnection()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    // Radio pushed over Explore from its card there; the Radio tab itself is
+    // untouched until the tab swap lands.
+    var showRadioPage by rememberSaveable { mutableStateOf(false) }
     // Explore loads the first time it's shown, not at launch beside Home.
     LaunchedEffect(selectedTab) {
         if (selectedTab == TAB_EXPLORE) viewModel.onExploreShown()
@@ -1324,7 +1327,11 @@ private fun BitChordApp(
     val mixesListState = rememberLazyListState()
     val currentListState = when (selectedTab) {
         TAB_HOME -> homeListState
-        TAB_EXPLORE -> if (selectedMoodGenre == null) exploreListState else moodGenreListState
+        TAB_EXPLORE -> when {
+            showRadioPage -> mixesListState
+            selectedMoodGenre == null -> exploreListState
+            else -> moodGenreListState
+        }
         TAB_RADIO -> mixesListState
         TAB_LIBRARY -> libraryListState
         else -> searchListState
@@ -1340,6 +1347,7 @@ private fun BitChordApp(
     val currentFeed = when {
         route != null || detail != null -> null
         selectedTab == TAB_HOME -> MainViewModel.Feed.HOME
+        selectedTab == TAB_EXPLORE && showRadioPage -> MainViewModel.Feed.MIXES
         selectedTab == TAB_EXPLORE -> MainViewModel.Feed.EXPLORE
         selectedTab == TAB_LIBRARY -> MainViewModel.Feed.LIBRARY
         selectedTab == TAB_RADIO -> MainViewModel.Feed.MIXES
@@ -3033,9 +3041,14 @@ private fun BitChordApp(
     // minimizes the app. The gesture and the bar's back button both come here,
     // so they can never disagree about what is on top.
     val canGoBack = navigator.entries.isNotEmpty() || detailStack.isNotEmpty() ||
-        selectedMoodGenre != null || selectedTab != TAB_HOME
+        selectedMoodGenre != null || showRadioPage || selectedTab != TAB_HOME
     val goBack: () -> Unit = {
-        if (!navigator.pop() && !viewModel.closeMoodGenre()) selectedTab = TAB_HOME
+        if (!navigator.pop()) {
+            when {
+                showRadioPage -> showRadioPage = false
+                !viewModel.closeMoodGenre() -> selectedTab = TAB_HOME
+            }
+        }
     }
 
     Box(
@@ -3788,7 +3801,32 @@ private fun BitChordApp(
                                         }
                                     },
                                 )
-                                TAB_EXPLORE -> selectedMoodGenre?.let { category ->
+                                TAB_EXPLORE -> if (showRadioPage) {
+                                    // The old Radio tab's page, pushed over Explore.
+                                    MixesScreen(
+                                        title = radioLabel,
+                                        state = mixesState,
+                                        signedIn = signedIn,
+                                        listState = mixesListState,
+                                        onItemClick = { item ->
+                                            item.browseId?.let { browseId ->
+                                                viewModel.openDetail(
+                                                    browseId = browseId,
+                                                    title = item.title,
+                                                    subtitle = item.subtitle,
+                                                    thumbnailUrl = item.thumbnailUrl,
+                                                )
+                                            }
+                                        },
+                                        onItemLongPress = onShelfLongPress,
+                                        onRetry = viewModel::loadMixes,
+                                        onSignIn = { webSession = WebSessionMode.SIGN_IN },
+                                        refreshing = MainViewModel.Feed.MIXES in refreshing,
+                                        onRefresh = { viewModel.refresh(MainViewModel.Feed.MIXES) },
+                                        pullState = mixesPull,
+                                        contentPadding = listPadding,
+                                    )
+                                } else selectedMoodGenre?.let { category ->
                                     MoodGenrePlaylistsScreen(
                                         title = category.title,
                                         state = moodGenreShelves,
@@ -3830,6 +3868,7 @@ private fun BitChordApp(
                                     onRefresh = { viewModel.refresh(MainViewModel.Feed.EXPLORE) },
                                     pullState = explorePull,
                                     contentPadding = listPadding,
+                                    onRadioClick = { showRadioPage = true },
                                 )
                                 TAB_SEARCH -> SearchScreen(
                                     query = query,
@@ -4184,6 +4223,7 @@ private fun BitChordApp(
                             null -> when {
                                 detail != null && detailActiveShelf != null -> detailActiveShelf?.title.orEmpty()
                                 detail != null -> detail.title
+                                showRadioPage && selectedTab == TAB_EXPLORE -> radioLabel
                                 selectedMoodGenre != null -> selectedMoodGenre?.title.orEmpty()
                                 else -> tabs[selectedTab].let {
                                     if (it.label == "Play") stringResource(R.string.listen_now) else it.label
@@ -4207,6 +4247,7 @@ private fun BitChordApp(
                                 detail != null && detailActiveShelf != null -> true
                                 detail != null -> detailScrolled
                                 selectedMoodGenre != null -> true
+                                showRadioPage && selectedTab == TAB_EXPLORE -> true
                                 else -> scrolled || selectedTab == TAB_SEARCH
                             }
                         },
@@ -4215,7 +4256,8 @@ private fun BitChordApp(
                         // The same step the back gesture takes — see [goBack] —
                         // offered on anything pushed over a tab.
                         onBack = when {
-                            route != null || detail != null || selectedMoodGenre != null -> goBack
+                            route != null || detail != null || selectedMoodGenre != null ||
+                                (showRadioPage && selectedTab == TAB_EXPLORE) -> goBack
                             else -> null
                         },
                         modifier = Modifier.align(Alignment.TopCenter),
@@ -4524,6 +4566,7 @@ private fun BitChordApp(
                     val onTabSelected: (Int) -> Unit = { index ->
                         navigator.clear()
                         viewModel.closeMoodGenre()
+                        showRadioPage = false
                         selectedTab = index
 
                         // Every search tab tap resets the field, focuses it, and opens
@@ -4540,7 +4583,7 @@ private fun BitChordApp(
                     /** Scroll the current tab's list back to top when the active tab is tapped (excludes Search). */
                     val onActiveTabTap: () -> Unit = fun() {
                         // Capture overlay state at tap time, before any navigation handler clears it.
-                        if (route != null || detail != null || selectedMoodGenre != null) return
+                        if (route != null || detail != null || selectedMoodGenre != null || showRadioPage) return
                         if (selectedTab == TAB_SEARCH) return
                         haptics.play(Haptic.Select)
                         scrollJob?.cancel()
