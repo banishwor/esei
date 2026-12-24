@@ -57,10 +57,13 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          # One line on purpose: android-emulator-runner runs each script
+          # line in its own shell, so a variable set on one line is empty
+          # on the next (that is how the first run failed). Prefer the
+          # x86_64 split, then universal, then any dev APK; fail loudly
+          # listing the outputs if none exists.
           script: |
-            APK=$(ls app/build/outputs/apk/dev/debug/*x86_64*.apk 2>/dev/null | head -n 1)
-            [ -n "$APK" ] || APK=$(ls app/build/outputs/apk/dev/debug/*universal*.apk | head -n 1)
-            ./tools/ui-screenshots.sh "$APK" ui-screenshots
+            APK=$(ls app/build/outputs/apk/dev/debug/*x86_64*.apk 2>/dev/null | head -n 1); [ -n "$APK" ] || APK=$(ls app/build/outputs/apk/dev/debug/*universal*.apk 2>/dev/null | head -n 1); [ -n "$APK" ] || APK=$(ls app/build/outputs/apk/dev/debug/*.apk 2>/dev/null | head -n 1); [ -n "$APK" ] || { echo "No dev APK found under app/build/outputs/apk:"; ls -R app/build/outputs/apk; exit 1; }; echo "Using APK: $APK"; ./tools/ui-screenshots.sh "$APK" ui-screenshots
 
       - name: Upload screenshots
         if: always()
