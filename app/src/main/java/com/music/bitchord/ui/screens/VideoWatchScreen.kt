@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -651,7 +654,6 @@ private fun WatchQualitySheet(onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = sharedStringResource(Res.string.video_quality),
@@ -659,22 +661,40 @@ private fun WatchQualitySheet(onDismiss: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
-            WatchQualityRow(
-                name = sharedStringResource(Res.string.video_quality_auto),
-                detail = if (quality.held == null) selected?.let(::videoQualityLabel) else null,
-                active = quality.held == null,
+            // Bounded and scrollable: fullscreen is landscape, where a
+            // title plus Auto and every height in a plain column is
+            // taller than the window and the last rows clip away.
+            // The cap leaves the handle and title reachable, so the
+            // sheet can always be dismissed.
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.6f).dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                PlayerPlatform.host.setMusicVideoQuality(null)
-                onDismiss()
-            }
-            quality.heights.forEach { height ->
-                WatchQualityRow(
-                    name = videoQualityLabel(height),
-                    detail = "${height}p",
-                    active = quality.held != null && selected == height,
-                ) {
-                    PlayerPlatform.host.setMusicVideoQuality(height)
-                    onDismiss()
+                item {
+                    WatchQualityRow(
+                        name = sharedStringResource(Res.string.video_quality_auto),
+                        detail = if (quality.held == null) {
+                            selected?.let(::videoQualityLabel)
+                        } else {
+                            null
+                        },
+                        active = quality.held == null,
+                    ) {
+                        PlayerPlatform.host.setMusicVideoQuality(null)
+                        onDismiss()
+                    }
+                }
+                items(quality.heights) { height ->
+                    WatchQualityRow(
+                        name = videoQualityLabel(height),
+                        detail = "${height}p",
+                        active = quality.held != null && selected == height,
+                    ) {
+                        PlayerPlatform.host.setMusicVideoQuality(height)
+                        onDismiss()
+                    }
                 }
             }
         }
