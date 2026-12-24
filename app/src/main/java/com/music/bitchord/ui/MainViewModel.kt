@@ -16,6 +16,7 @@ import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.TopPicks
+import com.music.bitchord.data.VideoFeed
 import com.music.bitchord.data.AppleArtistPhotos
 import com.music.bitchord.data.model.ArtistRef
 import com.music.bitchord.data.model.TopPick
@@ -204,6 +205,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The signed-in "Mixed for you" cards: My Mixes, Supermix, the mood mixes. */
     private val _mixes = MutableStateFlow<UiState<List<KeyedMix>>>(UiState.Loading)
     val mixes: StateFlow<UiState<List<KeyedMix>>> = _mixes.asStateFlow()
+
+    /** The Video tab's feed (Phase 1B): personal shelves, then the default. */
+    private val _video = MutableStateFlow<UiState<List<HomeShelf>>>(UiState.Loading)
+    val video: StateFlow<UiState<List<HomeShelf>>> = _video.asStateFlow()
 
     private val _selectedMoodGenre = MutableStateFlow<MoodGenre?>(null)
     val selectedMoodGenre: StateFlow<MoodGenre?> = _selectedMoodGenre.asStateFlow()
@@ -1800,7 +1805,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * as one flag: a pull on Library while Home is still refreshing in the
      * background shouldn't leave the wrong tab showing a loader.
      */
-    enum class Feed { HOME, EXPLORE, LIBRARY, MIXES }
+    enum class Feed { HOME, EXPLORE, LIBRARY, MIXES, VIDEO }
 
     private val _refreshing = MutableStateFlow(emptySet<Feed>())
     val refreshing: StateFlow<Set<Feed>> = _refreshing.asStateFlow()
@@ -1825,6 +1830,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 Feed.EXPLORE -> fetchExplore()
                 Feed.LIBRARY -> fetchLibrary(identity)
                 Feed.MIXES -> fetchMixes(identity)
+                Feed.VIDEO -> fetchVideo()
             }
             _refreshing.value = _refreshing.value - feed
         }
@@ -1888,6 +1894,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _explore.value = state
         (state as? UiState.Success)?.data?.let(::loadMoodGenreArtwork)
     }
+
+    fun loadVideo() {
+        videoRequested = true
+        _video.value = UiState.Loading
+        viewModelScope.launch { fetchVideo() }
+    }
+
+    private var videoRequested = false
+
+    /** Call when the Video tab becomes visible; loads it the first time. */
+    fun onVideoShown() {
+        if (!videoRequested) loadVideo()
+    }
+
+    /**
+     * Phase 1B feed assembly. Personal sources are local and instant;
+     * the default shelf is one seed search (Videos filter, last month),
+     * with the all-time backup query asked only when that answer is
+     * thin. A failed seed search still leaves the personal shelves
+     * standing; only a feed with nothing at all is an error.
+     */
+    private suspend fun fetchVideo() {
+        val mostSearched = SearchHistory.mostSearched(20)
+        val recent = runCatching { ListeningStats.recentTracks(VideoFeed.RECENT_LIMIT) }
+            .getOrDefault(emptyList())
+        var defaults = videoSearch(VideoFeed.defaultQuery(LocalDate.now().toString()))
+        if (VideoFeed.isThin(defaults)) {
+            defaults = defaults + videoSearch(VideoFeed.BACKUP_QUERY)
+        }
+        val shelves = VideoFeed.assemble(
+            mostSearched = mostSearched,
+            recent = recent,
+            defaults = defaults,
+            mostSearchedTitle = text(R.string.video_shelf_most_searched),
+            recentTitle = text(R.string.shelf_listen_again),
+            defaultTitle = text(R.string.video_shelf_new_manipuri),
+        )
+        _video.value = if (shelves.isEmpty()) {
+            UiState.Error(text(R.string.nothing_to_explore))
+        } else {
+            UiState.Success(shelves)
+        }
+    }
+
+    /** One seed search's video rows; a failure is an empty shelf, not a dead feed. */
+    private suspend fun videoSearch(query: String): List<Song> =
+        YtMusicRepository.search(query, SearchFilter.VIDEOS).getOrNull()
+            ?.filterIsInstance<SearchResult.Track>()
+            ?.map { it.song }
+            .orEmpty()
 
     /**
      * Category buttons do not carry thumbnails themselves. Resolve a small

@@ -24,6 +24,8 @@
     <string name="library">Kitaplık</string>
     <string name="radio">Radyo</string>
     <string name="video">Video</string>
+    <string name="video_shelf_most_searched">En çok aranan</string>
+    <string name="video_shelf_new_manipuri">Yeni Manipuri şarkıları</string>
     <string name="home">Ana sayfa</string>
     <string name="play">Çal</string>
     <string name="explore">Keşfet</string>

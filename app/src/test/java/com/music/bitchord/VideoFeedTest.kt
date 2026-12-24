@@ -1,0 +1,135 @@
+package com.music.bitchord
+
+import com.music.bitchord.data.VideoFeed
+import com.music.bitchord.data.model.EntityType
+import com.music.bitchord.data.model.SearchHistoryEntity
+import com.music.bitchord.data.model.ShelfLayout
+import com.music.bitchord.data.model.Song
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The 1B assembly-site ordering test: most-searched, then last five,
+ * then the Manipuri default — personal first so dedupe keeps the
+ * personal copy, Shorts and non-videos filtered before dedupe.
+ */
+class VideoFeedTest {
+
+    private fun entity(id: String, type: EntityType = EntityType.TRACK) =
+        SearchHistoryEntity(id, "Title $id", "Song • Artist", null, type, timestamp = 1L)
+
+    private fun song(
+        id: String,
+        isVideo: Boolean = true,
+        duration: String? = "3:30",
+        isPodcast: Boolean = false,
+        localUri: String? = null,
+    ) = Song(
+        videoId = id,
+        title = "Title $id",
+        artist = "Artist",
+        thumbnailUrl = null,
+        durationText = duration,
+        isVideo = isVideo,
+        isPodcast = isPodcast,
+        localUri = localUri,
+    )
+
+    private fun assemble(
+        mostSearched: List<SearchHistoryEntity> = emptyList(),
+        recent: List<Song> = emptyList(),
+        defaults: List<Song> = emptyList(),
+    ) = VideoFeed.assemble(
+        mostSearched, recent, defaults,
+        mostSearchedTitle = "Most searched",
+        recentTitle = "Listen again",
+        defaultTitle = "New Manipuri songs",
+    )
+
+    @Test
+    fun shelvesAreMostSearchedThenRecentThenDefault() {
+        val shelves = assemble(
+            mostSearched = listOf(entity("a")),
+            recent = listOf(song("b")),
+            defaults = listOf(song("c")),
+        )
+        assertEquals(
+            listOf("Most searched", "Listen again", "New Manipuri songs"),
+            shelves.map { it.title },
+        )
+        assertTrue(shelves.all { it.layout == ShelfLayout.VIDEO })
+    }
+
+    @Test
+    fun personalCopyWinsDedupeAndEmptiedShelfDrops() {
+        val shelves = assemble(
+            mostSearched = listOf(entity("shared")),
+            recent = listOf(song("shared")),
+            defaults = listOf(song("shared"), song("fresh")),
+        )
+        assertEquals(listOf("Most searched", "New Manipuri songs"), shelves.map { it.title })
+        assertEquals(listOf("fresh"), shelves[1].items.map { it.videoId })
+    }
+
+    @Test
+    fun mostSearchedKeepsOnlyTracksWithRealVideos() {
+        val shelves = assemble(
+            mostSearched = listOf(
+                entity("album1", EntityType.ALBUM),
+                entity("q:manipur song"),
+                entity("track1"),
+            ),
+        )
+        assertEquals(listOf("track1"), shelves.single().items.map { it.videoId })
+    }
+
+    @Test
+    fun recentIsCappedAtFiveAndLocalRowsDrop() {
+        val recent = listOf(song("local", localUri = "content://media/1")) +
+            (1..7).map { song("r$it") }
+        val shelves = assemble(recent = recent)
+        // The local row is filtered at assembly, so five YouTube rows stand.
+        assertEquals(
+            listOf("r1", "r2", "r3", "r4", "r5"),
+            shelves.single().items.map { it.videoId },
+        )
+    }
+
+    @Test
+    fun defaultsDropShortsNonVideosAndPodcasts() {
+        val shelves = assemble(
+            defaults = listOf(
+                song("short", duration = "0:45"),
+                song("catalogue", isVideo = false),
+                song("podcast", isPodcast = true),
+                song("unknown-length", duration = null),
+                song("video"),
+            ),
+        )
+        assertEquals(
+            listOf("unknown-length", "video"),
+            shelves.single().items.map { it.videoId },
+        )
+    }
+
+    @Test
+    fun emptySourcesLeaveJustTheDefaultShelf() {
+        assertEquals(1, assemble(defaults = listOf(song("c"))).size)
+        assertTrue(assemble().isEmpty())
+    }
+
+    @Test
+    fun thinDefaultAsksForTheBackup() {
+        assertTrue(VideoFeed.isThin((1..4).map { song("v$it") }))
+        assertTrue(!VideoFeed.isThin((1..5).map { song("v$it") }))
+        // Shorts don't count toward standing alone.
+        assertTrue(VideoFeed.isThin((1..9).map { song("s$it", duration = "0:30") }))
+    }
+
+    @Test
+    fun defaultQueryIsLastMonth() {
+        assertEquals("Manipur Song after:2026-11-24", VideoFeed.defaultQuery("2026-12-24"))
+        assertEquals("Manipur Song after:2025-12-28", VideoFeed.defaultQuery("2026-01-31"))
+    }
+}

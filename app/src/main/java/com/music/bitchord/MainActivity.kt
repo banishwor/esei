@@ -388,7 +388,7 @@ import com.music.bitchord.data.settings.LibraryViewType
 import com.music.bitchord.data.settings.LocalMusicSort
 import com.music.bitchord.ui.screens.HomeScreen
 import com.music.bitchord.ui.screens.MixesScreen
-import com.music.bitchord.ui.screens.VideoPlaceholderScreen
+import com.music.bitchord.ui.screens.VideoScreen
 import com.music.bitchord.ui.screens.OfflineHomeScreen
 import com.music.bitchord.ui.screens.LibraryGridPage
 import com.music.bitchord.ui.screens.LibraryScreen
@@ -1004,6 +1004,7 @@ private fun BitChordApp(
     val results by viewModel.results.collectAsStateWithLifecycle()
     val exploreState by viewModel.explore.collectAsStateWithLifecycle()
     val mixesState by viewModel.mixes.collectAsStateWithLifecycle()
+    val videoState by viewModel.video.collectAsStateWithLifecycle()
     val selectedMoodGenre by viewModel.selectedMoodGenre.collectAsStateWithLifecycle()
     val moodGenreShelves by viewModel.moodGenreShelves.collectAsStateWithLifecycle()
     val libraryState by viewModel.library.collectAsStateWithLifecycle()
@@ -1341,6 +1342,7 @@ private fun BitChordApp(
     val moodsGridState = rememberLazyGridState()
     val searchListState = rememberLazyListState()
     val mixesListState = rememberLazyListState()
+    val videoListState = rememberLazyListState()
     val currentListState = when (selectedTab) {
         TAB_HOME -> homeListState
         TAB_EXPLORE -> when {
@@ -1349,6 +1351,7 @@ private fun BitChordApp(
             else -> moodGenreListState
         }
         TAB_LIBRARY -> libraryListState
+        TAB_VIDEO -> videoListState
         else -> searchListState
     }
 
@@ -1358,6 +1361,7 @@ private fun BitChordApp(
     val explorePull = rememberPullToRefreshState()
     val libraryPull = rememberPullToRefreshState()
     val mixesPull = rememberPullToRefreshState()
+    val videoPull = rememberPullToRefreshState()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val currentFeed = when {
         route != null || detail != null -> null
@@ -1365,6 +1369,7 @@ private fun BitChordApp(
         selectedTab == TAB_EXPLORE && showRadioPage -> MainViewModel.Feed.MIXES
         selectedTab == TAB_EXPLORE -> MainViewModel.Feed.EXPLORE
         selectedTab == TAB_LIBRARY -> MainViewModel.Feed.LIBRARY
+        selectedTab == TAB_VIDEO -> MainViewModel.Feed.VIDEO
         else -> null
     }
     // The lead shelf is listening history, so opening Home after playing
@@ -1374,6 +1379,7 @@ private fun BitChordApp(
         // Likewise for Library: a playlist created or a song liked since it
         // was last fetched is a change to exactly this page.
         if (currentFeed == MainViewModel.Feed.LIBRARY) viewModel.onLibraryShown()
+        if (currentFeed == MainViewModel.Feed.VIDEO) viewModel.onVideoShown()
     }
     // Keyed on the account too: the mixes are one listener's, and a sign-in
     // or switch while the page is open is a different set of them.
@@ -1386,6 +1392,7 @@ private fun BitChordApp(
         MainViewModel.Feed.EXPLORE -> explorePull
         MainViewModel.Feed.LIBRARY -> libraryPull
         MainViewModel.Feed.MIXES -> mixesPull
+        MainViewModel.Feed.VIDEO -> videoPull
         null -> null
     }
     val scrolled by remember(currentListState) {
@@ -4068,7 +4075,26 @@ private fun BitChordApp(
                                         )
                                     },
                                 )
-                                TAB_VIDEO -> VideoPlaceholderScreen(
+                                TAB_VIDEO -> VideoScreen(
+                                    state = videoState,
+                                    listState = videoListState,
+                                    currentSong = player.song,
+                                    isPlaying = player.isPlaying,
+                                    // A tap plays through the ordinary player
+                                    // until the 1C watch page lands.
+                                    onItemClick = { item, shelfTitle ->
+                                        shelfSong(item)?.let { song ->
+                                            playRadio(
+                                                song,
+                                                QueueSource(shelfTitle, PlaybackSourceType.HOME),
+                                            )
+                                        }
+                                    },
+                                    onItemLongPress = onShelfLongPress,
+                                    onRetry = viewModel::loadVideo,
+                                    refreshing = MainViewModel.Feed.VIDEO in refreshing,
+                                    onRefresh = { viewModel.refresh(MainViewModel.Feed.VIDEO) },
+                                    pullState = videoPull,
                                     contentPadding = listPadding,
                                 )
                                 else -> LibraryScreen(
