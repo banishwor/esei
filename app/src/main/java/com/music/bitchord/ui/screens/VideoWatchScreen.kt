@@ -1,9 +1,18 @@
 package com.music.bitchord.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,43 +21,74 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.music.bitchord.R
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.sharedui.resources.Res
 import com.music.bitchord.sharedui.resources.up_next
+import com.music.bitchord.sharedui.resources.video_quality
+import com.music.bitchord.sharedui.resources.video_quality_auto
 import com.music.bitchord.ui.components.PAGE_GUTTER
 import com.music.bitchord.ui.player.AndroidMusicVideo
+import com.music.bitchord.ui.player.PlayerPlatform
+import com.music.bitchord.ui.player.videoQualityLabel
+import com.music.bitchord.ui.theme.HideSystemBars
+import com.music.bitchord.ui.theme.rememberScreenOrientation
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource as sharedStringResource
+
+/** How long the controls stay over a playing video untouched. */
+private const val WATCH_CONTROLS_IDLE_MS = 3_500L
 
 /**
  * Phase 1C: the watch page, pushed over the Video tab.
@@ -60,20 +100,42 @@ import org.jetbrains.compose.resources.stringResource as sharedStringResource
  * no channel page, no WebView, nothing browser-like. Like, download,
  * playlist and share live behind the ⋮ song menu, as everywhere else.
  *
+ * The picture carries its own controls, as a video player does: a tap
+ * brings them up — transport in the middle, the seek bar along the
+ * bottom, quality and full screen in the corners — and they stand
+ * down again a few seconds after the last touch while it plays. The
+ * still thumbnail stands in only until the first frame lands; once
+ * the picture is rendering it is gone, so nothing shows around the
+ * letterboxed video. Full screen is the same surface grown to the
+ * whole window (the caller hides the tab chrome and the system bars
+ * go with it), turned landscape; it never remounts, so the picture
+ * does not restart. Inline, the player's height is capped against
+ * the window so a landscape phone still reaches the title, the
+ * controls and Up next, which scroll under the pinned player.
+ *
  * Leaving this page does not stop the picture: the watch context (see
  * MusicOnlyPlayback) keeps it in the mini player, whose tap returns
  * here. "Audio only" is the way out of the picture without touching
  * the global Audio/Video mode.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoWatchScreen(
     song: Song?,
     upNext: List<Song>,
     isPlaying: Boolean,
     showsPicture: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    hasPrevious: Boolean,
+    hasNext: Boolean,
+    fullscreen: Boolean,
     listState: LazyListState,
     onPlayPause: () -> Unit,
+    onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onSeekFraction: (Float) -> Unit,
+    onFullscreenChange: (Boolean) -> Unit,
     onAudioOnly: () -> Unit,
     onMore: (Song) -> Unit,
     onUpNextClick: (Int) -> Unit,
@@ -86,194 +148,640 @@ fun VideoWatchScreen(
     // TalkBack names the action a tap will take.
     val playPauseLabel = stringResource(if (isPlaying) R.string.pause else R.string.play)
     val moreLabel = stringResource(R.string.more)
-    Column(
+
+    // The still stands in only until this video's first frame lands.
+    var rendered by remember(song?.videoId) { mutableStateOf(false) }
+    var controlsShown by remember { mutableStateOf(true) }
+    // Bumped by every touch on the controls, so the idle timer starts over.
+    var touches by remember { mutableIntStateOf(0) }
+    var showQuality by remember { mutableStateOf(false) }
+    // A finger held on the seek bar, even perfectly still, keeps the
+    // controls up: the idle timer only runs once the scrub ends.
+    var scrubbing by remember { mutableStateOf(false) }
+    LaunchedEffect(controlsShown, isPlaying, touches, scrubbing) {
+        if (controlsShown && isPlaying && !scrubbing) {
+            delay(WATCH_CONTROLS_IDLE_MS)
+            controlsShown = false
+        }
+    }
+
+    val screenOrientation = rememberScreenOrientation()
+    val enterFullscreen = {
+        controlsShown = true
+        touches++
+        screenOrientation.landscape()
+        onFullscreenChange(true)
+    }
+    val exitFullscreen = {
+        controlsShown = true
+        touches++
+        screenOrientation.portrait()
+        onFullscreenChange(false)
+    }
+    HideSystemBars(fullscreen)
+    // Back leaves full screen first; the page itself is the next step.
+    // The quality sheet, while up, takes back for itself.
+    BackHandler(enabled = fullscreen && !showQuality, onBack = exitFullscreen)
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .padding(top = contentPadding.calculateTopPadding()),
+            .padding(top = if (fullscreen) 0.dp else contentPadding.calculateTopPadding()),
     ) {
-        // Pinned player: 16:9, still thumbnail under the picture until
-        // its first frame lands, tap toggles play/pause.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .background(Color.Black)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = playPauseLabel
-                }
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = playPauseLabel,
-                    onClick = onPlayPause,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (song != null) {
-                AsyncImage(
-                    model = song.thumbnailUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                if (showsPicture) {
-                    AndroidMusicVideo(
-                        videoId = song.videoId,
-                        fit = true,
-                        onRenderedChanged = {},
-                        modifier = Modifier.fillMaxSize(),
-                        // Over the mini player's surface, under nothing:
-                        // this page is where the picture belongs now.
-                        priority = 2,
-                    )
-                }
-                if (!isPlaying) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(64.dp),
-                    )
-                }
-            }
+        // Inline, 16:9 off the width but never more than about half the
+        // window's height: at 800x360 the uncapped player wants 450dp
+        // and everything under it is unreachable. The width follows the
+        // capped height so the box stays 16:9 and centres.
+        val playerHeight = if (fullscreen) {
+            maxHeight
+        } else {
+            (maxWidth * 9f / 16f).coerceAtMost(maxHeight * 0.52f)
+        }
+        val playerWidth = if (fullscreen) {
+            maxWidth
+        } else {
+            (playerHeight * 16f / 9f).coerceAtMost(maxWidth)
         }
 
-        if (song != null) {
-            Column(
-                Modifier.padding(
-                    start = PAGE_GUTTER,
-                    end = PAGE_GUTTER,
-                    top = 14.dp,
-                ),
+        Column(Modifier.fillMaxSize()) {
+            // Pinned player. One surface inline and full screen alike:
+            // growing the box does not remount it, so the picture and
+            // its decoder carry straight through the turn.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(playerWidth)
+                    .height(playerHeight)
+                    .background(Color.Black)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { controlsShown = !controlsShown },
+                contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = song.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (song.artist.isNotBlank()) {
-                    Text(
-                        text = song.artist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(top = 6.dp),
-                ) {
-                    IconButton(onClick = onPlayPause) {
-                        Icon(
-                            imageVector = if (isPlaying) {
-                                Icons.Rounded.Pause
-                            } else {
-                                Icons.Rounded.PlayArrow
-                            },
-                            contentDescription = playPauseLabel,
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                    IconButton(onClick = onNext, enabled = upNext.isNotEmpty()) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = stringResource(R.string.widget_next),
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Button(onClick = onAudioOnly) {
-                        Text(stringResource(R.string.audio_only))
-                    }
-                    IconButton(onClick = { onMore(song) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "$moreLabel: ${song.title}",
-                            tint = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                }
-            }
-        }
-
-        Text(
-            text = sharedStringResource(Res.string.up_next),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(
-                start = PAGE_GUTTER,
-                end = PAGE_GUTTER,
-                top = 18.dp,
-                bottom = 10.dp,
-            ),
-        )
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentPadding = PaddingValues(
-                start = PAGE_GUTTER,
-                end = PAGE_GUTTER,
-                bottom = contentPadding.calculateBottomPadding(),
-            ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            itemsIndexed(upNext, key = { index, item -> "$index-${item.videoId}" }) { index, item ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onUpNextClick(index) },
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(128.dp)
-                            .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                    ) {
+                if (song != null) {
+                    if (!rendered) {
                         AsyncImage(
-                            model = item.thumbnailUrl,
+                            model = song.thumbnailUrl,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                    if (showsPicture) {
+                        AndroidMusicVideo(
+                            videoId = song.videoId,
+                            fit = true,
+                            onRenderedChanged = { rendered = it },
+                            modifier = Modifier.fillMaxSize(),
+                            // Over the mini player's surface, under nothing:
+                            // this page is where the picture belongs now.
+                            priority = 2,
                         )
-                        if (item.artist.isNotBlank()) {
-                            Text(
-                                text = item.artist,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
-                    if (onUpNextLongPress != null) {
-                        IconButton(onClick = { onUpNextLongPress(item) }) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = "$moreLabel: ${item.title}",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+
+                    WatchControlsFade(visible = controlsShown) {
+                        WatchControlsOverlay(
+                            song = song,
+                            isPlaying = isPlaying,
+                            playPauseLabel = playPauseLabel,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                            hasPrevious = hasPrevious,
+                            hasNext = hasNext,
+                            fullscreen = fullscreen,
+                            onPlayPause = { touches++; onPlayPause() },
+                            onPrevious = { touches++; onPrevious() },
+                            onNext = { touches++; onNext() },
+                            onSeekFraction = { fraction ->
+                                touches++
+                                onSeekFraction(fraction)
+                            },
+                            onOpenQuality = { touches++; showQuality = true },
+                            onToggleFullscreen = {
+                                if (fullscreen) exitFullscreen() else enterFullscreen()
+                            },
+                            onTouched = { touches++ },
+                            onScrubbingChange = { active ->
+                                scrubbing = active
+                                // Release restarts the idle timer from
+                                // the moment the finger lifts.
+                                if (!active) touches++
+                            },
+                        )
                     }
                 }
             }
-            item(key = "tail") { Spacer(Modifier.height(8.dp)) }
+
+            if (!fullscreen) {
+                // Title, controls and Up next scroll together under the
+                // pinned player, so a short landscape window (or large
+                // fonts) can still reach every one of them.
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(
+                        start = PAGE_GUTTER,
+                        end = PAGE_GUTTER,
+                        bottom = contentPadding.calculateBottomPadding(),
+                    ),
+                ) {
+                    if (song != null) {
+                        item(key = "details") {
+                            Column(Modifier.padding(top = 14.dp)) {
+                                Text(
+                                    text = song.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (song.artist.isNotBlank()) {
+                                    Text(
+                                        text = song.artist,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(top = 6.dp),
+                                ) {
+                                    IconButton(onClick = onPlayPause) {
+                                        Icon(
+                                            imageVector = if (isPlaying) {
+                                                Icons.Rounded.Pause
+                                            } else {
+                                                Icons.Rounded.PlayArrow
+                                            },
+                                            contentDescription = playPauseLabel,
+                                            tint = MaterialTheme.colorScheme.onBackground,
+                                        )
+                                    }
+                                    IconButton(onClick = onNext, enabled = hasNext) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SkipNext,
+                                            contentDescription = stringResource(R.string.widget_next),
+                                            tint = MaterialTheme.colorScheme.onBackground,
+                                        )
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    Button(onClick = onAudioOnly) {
+                                        Text(stringResource(R.string.audio_only))
+                                    }
+                                    IconButton(onClick = { onMore(song) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "$moreLabel: ${song.title}",
+                                            tint = MaterialTheme.colorScheme.onBackground,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item(key = "up-next-header") {
+                        Text(
+                            text = sharedStringResource(Res.string.up_next),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(top = 18.dp, bottom = 10.dp),
+                        )
+                    }
+                    itemsIndexed(
+                        upNext,
+                        key = { index, item -> "$index-${item.videoId}" },
+                    ) { index, item ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onUpNextClick(index) }
+                                .padding(bottom = 14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(128.dp)
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            ) {
+                                AsyncImage(
+                                    model = item.thumbnailUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (item.artist.isNotBlank()) {
+                                    Text(
+                                        text = item.artist,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            if (onUpNextLongPress != null) {
+                                IconButton(onClick = { onUpNextLongPress(item) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "$moreLabel: ${item.title}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item(key = "tail") { Spacer(Modifier.height(8.dp)) }
+                }
+            }
         }
+    }
+
+    if (showQuality) {
+        WatchQualitySheet(onDismiss = { showQuality = false })
+    }
+}
+
+/**
+ * Fades the controls in and out. Its own composable on purpose: the
+ * player Box sits inside a Column, and inside that ColumnScope the
+ * ColumnScope.AnimatedVisibility overload wins resolution and will
+ * not compile here.
+ */
+@Composable
+private fun WatchControlsFade(
+    visible: Boolean,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(200)),
+        exit = fadeOut(tween(300)),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        content()
+    }
+}
+
+/**
+ * The controls over the picture: quality in the top corner, transport
+ * in the middle, the seek bar and full screen along the bottom. The
+ * same overlay inline and full screen, so nothing moves between them
+ * but the picture's size.
+ */
+@Composable
+private fun WatchControlsOverlay(
+    song: Song,
+    isPlaying: Boolean,
+    playPauseLabel: String,
+    positionMs: Long,
+    durationMs: Long,
+    hasPrevious: Boolean,
+    hasNext: Boolean,
+    fullscreen: Boolean,
+    onPlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onSeekFraction: (Float) -> Unit,
+    onOpenQuality: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onTouched: () -> Unit,
+    onScrubbingChange: (Boolean) -> Unit,
+) {
+    // While the thumb is held the bar follows the finger, not the
+    // polled position; the seek lands when it is let go.
+    var scrubFraction by remember { mutableStateOf<Float?>(null) }
+    val playedFraction = if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val shownFraction = scrubFraction ?: playedFraction
+    // Press or drag on the slider means a scrub is in progress, even
+    // when the finger holds still and the value stops changing.
+    val sliderInteraction = remember { MutableInteractionSource() }
+    val sliderPressed by sliderInteraction.collectIsPressedAsState()
+    val sliderDragged by sliderInteraction.collectIsDraggedAsState()
+    val scrubbing = sliderPressed || sliderDragged
+    LaunchedEffect(scrubbing) { onScrubbingChange(scrubbing) }
+    DisposableEffect(Unit) {
+        onDispose { onScrubbingChange(false) }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.45f),
+                    0.30f to Color.Transparent,
+                    0.55f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.65f),
+                ),
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier.align(Alignment.TopStart).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (fullscreen) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = song.title,
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (song.artist.isNotBlank()) {
+                        Text(
+                            text = song.artist,
+                            color = Color.White.copy(alpha = 0.7f),
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            WatchQualityBox(onClick = onOpenQuality)
+        }
+
+        Row(
+            modifier = Modifier.align(Alignment.Center),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
+            IconButton(onClick = onPrevious, enabled = hasPrevious) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipPrevious,
+                    contentDescription = stringResource(R.string.widget_previous),
+                    tint = Color.White.copy(alpha = if (hasPrevious) 1f else 0.35f),
+                    modifier = Modifier.size(36.dp),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(role = Role.Button, onClick = onPlayPause),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = playPauseLabel,
+                    tint = Color.White,
+                    modifier = Modifier.size(40.dp),
+                )
+            }
+            IconButton(onClick = onNext, enabled = hasNext) {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = stringResource(R.string.widget_next),
+                    tint = Color.White.copy(alpha = if (hasNext) 1f else 0.35f),
+                    modifier = Modifier.size(36.dp),
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = formatWatchTime((shownFraction * durationMs).toLong()),
+                color = Color.White,
+                fontSize = 12.sp,
+                maxLines = 1,
+            )
+            Slider(
+                value = shownFraction,
+                onValueChange = { fraction ->
+                    onTouched()
+                    scrubFraction = fraction
+                },
+                onValueChangeFinished = {
+                    scrubFraction?.let(onSeekFraction)
+                    scrubFraction = null
+                },
+                enabled = durationMs > 0L,
+                interactionSource = sliderInteraction,
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Color.White.copy(alpha = 0.35f),
+                    disabledThumbColor = Color.White.copy(alpha = 0.5f),
+                    disabledActiveTrackColor = Color.White.copy(alpha = 0.5f),
+                    disabledInactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp),
+            )
+            Text(
+                text = formatWatchTime(durationMs),
+                color = Color.White.copy(alpha = 0.8f),
+                fontSize = 12.sp,
+                maxLines = 1,
+            )
+            IconButton(onClick = onToggleFullscreen) {
+                Icon(
+                    imageVector = if (fullscreen) {
+                        Icons.Rounded.FullscreenExit
+                    } else {
+                        Icons.Rounded.Fullscreen
+                    },
+                    contentDescription = stringResource(
+                        if (fullscreen) R.string.exit_fullscreen else R.string.fullscreen,
+                    ),
+                    tint = Color.White,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * What the quality box says is playing: the held height, else the one
+ * on screen — the full player's box by the same rules. Nothing until
+ * the renditions are known and there is a choice to make.
+ */
+@Composable
+private fun WatchQualityBox(onClick: () -> Unit) {
+    val quality by PlayerPlatform.host.musicVideoQuality.collectAsStateWithLifecycle()
+    if (quality.heights.size < 2) return
+    val selected = if (quality.held == null || quality.held !in quality.heights) {
+        quality.activeHeight
+    } else {
+        quality.held
+    }
+    val label = selected?.let(::videoQualityLabel)
+        ?: sharedStringResource(Res.string.video_quality_auto)
+    Box(
+        modifier = Modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.Black.copy(alpha = 0.38f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = Color.White.copy(alpha = 0.85f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.4.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * The quality list: Auto, then every height this video offers, the
+ * one playing marked. Picking one holds it from now on — for the
+ * next video too, where that video has it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WatchQualitySheet(onDismiss: () -> Unit) {
+    val quality by PlayerPlatform.host.musicVideoQuality.collectAsStateWithLifecycle()
+    val selected = if (quality.held == null || quality.held !in quality.heights) {
+        quality.activeHeight
+    } else {
+        quality.held
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = PAGE_GUTTER, end = PAGE_GUTTER, bottom = 24.dp),
+        ) {
+            Text(
+                text = sharedStringResource(Res.string.video_quality),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            // Bounded and scrollable: fullscreen is landscape, where a
+            // title plus Auto and every height in a plain column is
+            // taller than the window and the last rows clip away.
+            // The cap leaves the handle and title reachable, so the
+            // sheet can always be dismissed.
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.6f).dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                item {
+                    WatchQualityRow(
+                        name = sharedStringResource(Res.string.video_quality_auto),
+                        detail = if (quality.held == null) {
+                            selected?.let(::videoQualityLabel)
+                        } else {
+                            null
+                        },
+                        active = quality.held == null,
+                    ) {
+                        PlayerPlatform.host.setMusicVideoQuality(null)
+                        onDismiss()
+                    }
+                }
+                items(quality.heights) { height ->
+                    WatchQualityRow(
+                        name = videoQualityLabel(height),
+                        detail = "${height}p",
+                        active = quality.held != null && selected == height,
+                    ) {
+                        PlayerPlatform.host.setMusicVideoQuality(height)
+                        onDismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchQualityRow(
+    name: String,
+    detail: String?,
+    active: Boolean,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (active) 0.9f else 0.45f),
+            )
+            .clickable(enabled = !active, onClick = onSelect)
+            .padding(horizontal = 16.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = name,
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        if (detail != null) {
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 10.dp),
+            )
+        }
+        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+            if (active) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+/** A position or length as the seek bar reads it: 3:24, or 1:03:24 past the hour. */
+private fun formatWatchTime(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L) / 1_000L).toInt()
+    val hours = totalSeconds / 3_600
+    val minutes = (totalSeconds % 3_600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) {
+        "%d:%02d:%02d".format(hours, minutes, seconds)
+    } else {
+        "%d:%02d".format(minutes, seconds)
     }
 }

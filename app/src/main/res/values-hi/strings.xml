@@ -1806,4 +1806,6 @@
     <string name="video_mode">Video</string>
     <string name="playback_mode">Audio or video</string>
     <string name="playback_mode_subtitle">Audio plays the track without loading any video. Video shows the music video picture. The choice is remembered. For one song, use Watch video or Audio only in its menu.</string>
+    <string name="fullscreen">फ़ुल स्क्रीन</string>
+    <string name="exit_fullscreen">फ़ुल स्क्रीन से बाहर निकलें</string>
 </resources>

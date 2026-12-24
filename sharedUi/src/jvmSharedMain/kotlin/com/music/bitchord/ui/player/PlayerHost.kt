@@ -213,7 +213,7 @@ data class MusicVideoQualityUi(
 )
 
 /** How a height is named on screen: the marketing name where there is one, the height otherwise. */
-internal fun videoQualityLabel(height: Int): String = when {
+fun videoQualityLabel(height: Int): String = when {
     height >= 4320 -> "8K"
     height >= 2160 -> "4K"
     height >= 1440 -> "2K"
