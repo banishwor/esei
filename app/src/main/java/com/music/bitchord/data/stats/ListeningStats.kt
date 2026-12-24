@@ -463,6 +463,66 @@ object ListeningStats {
         ReplayYearData(year, summary, dayMs, monthTops, busiestDaySong)
     }
 
+    /**
+     * The [limit] most recently played tracks, newest first.
+     *
+     * Only the current and previous month are read: "recent" that reaches
+     * further back than that is a chart, not a recency list, and two buckets
+     * is a bounded read a page can ask for on open. A track played in both
+     * months is one row, at its latest [TrackEntry.last]; podcast episodes
+     * are left out, as they are from the Replay charts. Entries with no
+     * [TrackEntry.last] — months written before it was kept — have no known
+     * recency and are left out rather than guessed at.
+     *
+     * Other devices' months count, as they do in [summary], with one
+     * exception: a peer's local file is identified by a `content://` or
+     * `file://` address that means nothing on this phone, so those entries
+     * are dropped instead of handed back unplayable. This device's own
+     * local files keep theirs, which this phone can open.
+     */
+    suspend fun recentTracks(limit: Int = 5): List<Song> = withContext(Dispatchers.IO) {
+        if (!ready || limit <= 0) return@withContext emptyList()
+        flushAndAwait()
+        val now = YearMonth.now()
+        val merged = LinkedHashMap<String, TrackEntry>()
+        fun add(entry: TrackEntry) {
+            if (entry.id.isBlank() || entry.last <= 0) return
+            val copy = entry.copy(
+                days = entry.days.mapValuesTo(mutableMapOf()) { it.value.copy() },
+            )
+            merged.merge(mergeKey(entry), copy) { a, b -> a.also { it.absorb(b) } }
+        }
+        // This device first, so where a local file folds into one row the id
+        // that survives is one this phone can open — see [summary].
+        listOf(now, now.minusMonths(1)).forEach { month ->
+            read(month.toString())?.tracks?.forEach(::add)
+            PeerListening.buckets(month.toString()).forEach { bucket ->
+                bucket.tracks
+                    .filterNot { it.id.startsWith("content://") || it.id.startsWith("file://") }
+                    .forEach(::add)
+            }
+        }
+        merged.values
+            .filterNot { it.countsAsPodcast() }
+            .sortedWith(
+                compareByDescending<TrackEntry> { it.last }
+                    .thenBy { it.title.lowercase(Locale.ROOT) }
+                    .thenBy { it.id },
+            )
+            .take(limit)
+            .map { entry ->
+                Song(
+                    videoId = entry.id,
+                    title = entry.title,
+                    artist = entry.artist,
+                    thumbnailUrl = entry.art,
+                    artistId = entry.artistId,
+                    albumId = entry.albumId,
+                    albumName = entry.album,
+                )
+            }
+    }
+
     /** This device's copy of [month], then every other device's. See [summary]. */
     private fun bucketsOf(month: YearMonth): List<StoredBucket> =
         listOfNotNull(read(month.toString())) + PeerListening.buckets(month.toString())
