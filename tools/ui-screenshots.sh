@@ -110,10 +110,13 @@ launch() {
 }
 
 dump() {
+    # Bounded: uiautomator waits for UI idle, which a playing video
+    # surface may never give it (PR #9: the dump after the watch tap
+    # never returned). A hung dump must fail this shot, not the job.
     local try
     for try in 1 2 3; do
-        if adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 &&
-            adb exec-out cat /sdcard/window_dump.xml >"$OUT/.dump.xml" 2>/dev/null &&
+        if timeout 25 adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 &&
+            timeout 15 adb exec-out cat /sdcard/window_dump.xml >"$OUT/.dump.xml" 2>/dev/null &&
             grep -q '<hierarchy' "$OUT/.dump.xml"; then
             return 0
         fi
@@ -242,13 +245,19 @@ PYEOF
 # appeared (a no-op tap would shoot the feed again), then Back and
 # assert the feed returned.
 #
-# Logcat is cleared before the tap and dumped to $1-logcat.txt after,
-# with the app pid either side: if this shot ever fails again, the
-# artifact itself says whether the app crashed (pid changed, FATAL in
-# logcat) or the emulator died under it (adb gone, no logcat at all) —
-# the two look identical from a 0-byte PNG alone. Playback is paused
-# before the screencap so the shot is not taken mid-composite of a
-# live video surface on the software renderer.
+# Evidence first (PR #9): the emulator died on this page three times,
+# including at held 240p, and a logcat dumped after the tap only ever
+# said "waiting for device" — the evidence died with the emulator.
+# So logcat is STREAMED to $1-logcat.txt from before the tap: whatever
+# the engine logs (held quality read, cap asked, stream size opened,
+# decoder size, first frame on which surface) is already on the
+# runner's disk if the emulator goes. The walk polls that file for
+# the first-frame line instead of sleeping blind, then pauses via the
+# media session BEFORE any dump or screencap: uiautomator waits for
+# UI idle a playing video surface may never give, and sustained
+# software decode on swiftshader is what this emulator cannot do.
+# A still frame plus the streamed first-frame line is the milestone
+# proof; continuous playback is the phone test's to prove.
 watch_page_shot() {
     dump || { failures+=("$1: UI dump failed on Video feed"); return; }
     local point
@@ -258,41 +267,68 @@ watch_page_shot() {
         return
     }
     adb logcat -c >/dev/null 2>&1 || true
-    echo "watch: app pid before tap: $(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
+    {
+        echo "watch: app pid before tap: $(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
+        echo "watch: seeded prefs: $(adb shell run-as "$PKG" cat shared_prefs/music_video.xml 2>/dev/null | tr -d '\r')"
+    } >"$OUT/$1-logcat.txt"
+    timeout 180 adb logcat -v time >>"$OUT/$1-logcat.txt" 2>&1 &
+    local logcat_pid=$!
     # shellcheck disable=SC2086
-    adb shell input tap $point
-    sleep 6
+    timeout 15 adb shell input tap $point
+    # Poll the streamed log for the first frame (or the emulator's
+    # death, which adb get-state reports) instead of a blind sleep.
+    local waited=0 outcome="no first frame within 30s"
+    while [ "$waited" -lt 30 ]; do
+        # First frame, or (font130 re-entry, stream already loaded) the
+        # watch surface claiming the picture again at priority 2.
+        if grep -q "video: first frame" "$OUT/$1-logcat.txt" 2>/dev/null ||
+            { [ "$waited" -ge 5 ] &&
+                grep -q "video: surface claimed at priority 2" "$OUT/$1-logcat.txt" 2>/dev/null; }; then
+            outcome="first frame rendered"
+            break
+        fi
+        if [ "$(timeout 5 adb get-state 2>/dev/null)" != "device" ]; then
+            outcome="emulator gone before first frame"
+            break
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    echo "watch: $outcome after ${waited}s"
+    grep -E "video: (held quality|asking|opening stream|decoder size|first frame|surface claimed)" \
+        "$OUT/$1-logcat.txt" || echo "watch: no engine evidence lines in streamed logcat"
+    if [ "$outcome" != "first frame rendered" ]; then
+        failures+=("$1: $outcome (see $1-logcat.txt)")
+        kill "$logcat_pid" >/dev/null 2>&1 || true
+        return
+    fi
+    # Pause before dump/screencap, through the media session so no UI
+    # dump is needed to find the control.
+    timeout 10 adb shell cmd media_session dispatch pause >/dev/null 2>&1 || true
+    timeout 10 adb shell input keyevent 127 >/dev/null 2>&1 || true
+    sleep 2
+    shot "$1" || failures+=("$1: screencap failed or timed out on watch page")
     dump || {
-        failures+=("$1: UI dump failed after card tap")
-        watch_logcat "$1"
+        failures+=("$1: UI dump failed after card tap (paused)")
+        kill "$logcat_pid" >/dev/null 2>&1 || true
         return
     }
     if ! tap_point "Up next" top >/dev/null || ! tap_point "Audio only" top >/dev/null; then
         failures+=("$1: card tap did not open watch page (no Up next / Audio only)")
-        shot "$1"
-        watch_logcat "$1"
+        kill "$logcat_pid" >/dev/null 2>&1 || true
         return
     fi
-    # Pause (the control is labelled by the action it takes) so the
-    # screencap is of a still frame, then shoot.
-    tap_label "Pause" top >/dev/null 2>&1 || echo "watch: no Pause control found, shooting as-is"
-    sleep 1
-    shot "$1" || failures+=("$1: screencap failed or timed out on watch page")
-    watch_logcat "$1"
+    {
+        echo "watch: app pid after tap: $(timeout 10 adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
+        timeout 15 adb shell dumpsys media_session 2>/dev/null | grep -A3 -i "state=" | head -20
+    } >>"$OUT/$1-logcat.txt" 2>&1
+    kill "$logcat_pid" >/dev/null 2>&1 || true
+    echo "logcat: $1-logcat.txt ($(stat -c%s "$OUT/$1-logcat.txt" 2>/dev/null || echo 0) bytes, streamed)"
     tap_label "Back" top || { failures+=("$1: Back tap failed on watch page"); return; }
     dump || { failures+=("$1: UI dump failed after Back tap"); return; }
     if tap_point "Audio only" top >/dev/null; then
         failures+=("$1: Back did not return to Video feed")
     fi
-}
-
-# The watch tap's logcat, plus the app pid after it, into the artifact.
-watch_logcat() {
-    {
-        echo "app pid after watch tap: $(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
-        timeout 20 adb logcat -d 2>&1 || echo "logcat dump failed (emulator gone?)"
-    } >"$OUT/$1-logcat.txt" 2>&1
-    echo "logcat: $1-logcat.txt ($(stat -c%s "$OUT/$1-logcat.txt" 2>/dev/null || echo 0) bytes)"
 }
 
 shot() {

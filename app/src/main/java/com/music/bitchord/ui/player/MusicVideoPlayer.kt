@@ -213,11 +213,26 @@ object MusicVideoEngine {
 
     private val playerListener = object : Player.Listener {
         override fun onRenderedFirstFrame() {
+            // Evidence for the screenshot walk (and Copy Log): what size
+            // actually reached which surface, not just what was asked for.
+            val surface = top()
+            TrackLog.i(
+                TAG,
+                "video: first frame at cap ${loadedCap}p on surface " +
+                    "${surface?.width}x${surface?.height}",
+                about = loadedId,
+            )
             _frameOn.value = top()
             _shownVideoId.value = loadedId
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
+            TrackLog.i(
+                TAG,
+                "video: decoder size ${videoSize.width}x${videoSize.height} " +
+                    "at cap ${loadedCap}p",
+                about = loadedId,
+            )
             val width = videoSize.width * videoSize.pixelWidthHeightRatio
             if (width > 0f && videoSize.height > 0) {
                 _aspect.value = width / videoSize.height
@@ -283,11 +298,17 @@ object MusicVideoEngine {
         if (prefs == null) {
             prefs = app.getSharedPreferences("music_video", Context.MODE_PRIVATE).also { stored ->
                 val held = stored.getInt(KEY_QUALITY, 0).takeIf { it > 0 }
+                TrackLog.i(TAG, "video: held quality read as ${held?.let { "${it}p" } ?: "auto"}")
                 _quality.value = _quality.value.copy(held = held)
             }
         }
         val exo = ensurePlayer(app)
         if (top() === view) {
+            TrackLog.i(
+                TAG,
+                "video: surface claimed at priority $priority, " +
+                    "${view.width}x${view.height}, loaded $loadedId",
+            )
             _frameOn.value = null
             exo.setVideoTextureView(view)
             repaint()
@@ -510,6 +531,12 @@ object MusicVideoEngine {
         loadedId = videoId
         val cap = capFor(videoId)
         loadedCap = cap
+        TrackLog.i(
+            TAG,
+            "video: asking for picture at cap ${cap}p " +
+                "(held ${_quality.value.held?.let { "${it}p" } ?: "auto"})",
+            about = videoId,
+        )
         loadJob = scope.launch {
             val stream = try {
                 cachedStream(videoId, cap)
@@ -549,6 +576,12 @@ object MusicVideoEngine {
                 loadedId = null
                 return@launch
             }
+            TrackLog.i(
+                TAG,
+                "video: opening stream ${stream.width}x${stream.height} " +
+                    "${stream.mimeType} for cap ${cap}p via ${stream.profileId}",
+                about = videoId,
+            )
             val exo = player ?: return@launch
             val upstream = OkHttpDataSource.Factory(Http.client)
                 .setDefaultRequestProperties(stream.headers)
