@@ -3,10 +3,12 @@ package com.music.bitchord
 import com.music.bitchord.data.VideoFeed
 import com.music.bitchord.data.model.EntityType
 import com.music.bitchord.data.model.HomeShelf
+import com.music.bitchord.data.model.PlaybackSourceType
 import com.music.bitchord.data.model.SearchHistoryEntity
 import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.ShelfLayout
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.isVideoTabOrigin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -186,6 +188,10 @@ class VideoFeedTest {
         // Up next is what followed the tapped card in the feed.
         assertEquals(listOf("c", "d"), queue.drop(index + 1).map { it.videoId })
         assertTrue(queue.all { it.isVideo })
+        // Phase 1D: seed and every Up-next row carry the Video origin
+        // AutoSave refuses; a queue row without it would auto-save.
+        assertTrue(queue.all { it.playbackSourceType == PlaybackSourceType.VIDEO })
+        assertTrue(queue.all { it.isVideoTabOrigin })
         assertEquals(null, VideoFeed.watchQueue(shelves, "missing"))
     }
 

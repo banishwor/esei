@@ -1,11 +1,11 @@
 package com.music.bitchord.download
 
 import android.content.Context
-import android.content.SharedPreferences
 import androidx.media3.common.C
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.durationMillis
+import com.music.bitchord.data.model.isVideoTabOrigin
 import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,10 +23,11 @@ import kotlin.math.min
  * player that ticks only while audio is actually coming out — and it counts
  * the way that recorder counts, because the two are answering the same
  * question and should never disagree: wall-clock time between ticks, each
- * step capped at [MAX_STEP_MS], position never consulted. A seek therefore
- * contributes nothing it didn't play through, a pause contributes nothing at
- * all, and a loop of the same track contributes no more than the track is
- * long before the cap in [commitSession] is applied.
+ * step capped at [AutoSaveSession.MAX_STEP_MS], position never consulted.
+ * A seek therefore contributes nothing it didn't play through, a pause
+ * contributes nothing at all, and a loop of the same track contributes no
+ * more than the track is long before the cap in the session's commit is
+ * applied.
  *
  * Totals are kept per track and written down, so half a song heard across
  * three sittings is still half a song. When a track's total crosses half its
@@ -40,11 +41,24 @@ import kotlin.math.min
  * One kind of track is never a candidate: one already on the device as the
  * listener's own file (it has a `localUri`; saving it again would only copy
  * it). Length rules out a second kind: a track known to run past
- * [AUTO_SAVE_MAX_DURATION_MS], or with no end at all — a live stream —
- * never becomes a candidate either, though the listener can still download
- * it by hand. Downloads run on Wi-Fi and mobile data alike, so a track is
- * saved on the connection it crossed the line on; the gate consulted in
- * [maybeSave] stays only as the download queue's own safety net.
+ * [AutoSaveSession.AUTO_SAVE_MAX_DURATION_MS], or with no end at all — a
+ * live stream — never becomes a candidate either, though the listener can
+ * still download it by hand. A third kind is out of reach by origin
+ * (Phase 1D): a play started on the Video tab ([isVideoTabOrigin]) never
+ * auto-saves and never banks listening toward a later save either — totals
+ * are keyed by track alone, so banking Video listening would let 40%
+ * watched there plus 20% heard from Search cross half and save a track the
+ * Video rule says must not be saved by watching. The same upload reached
+ * from Search or Home is an ordinary candidate, and the manual download
+ * button is untouched everywhere. Downloads run on Wi-Fi and mobile data
+ * alike, so a track is saved on the connection it crossed the line on; the
+ * gate consulted before enqueue stays only as the download queue's own
+ * safety net.
+ *
+ * The accounting itself lives in [AutoSaveSession], with the clock, the
+ * persisted totals and the enqueue decision passed in, so the session
+ * rules — banking, the Video refusal, same-track origin switches — are
+ * testable without a player, media or network.
  */
 object AutoSave {
 
@@ -56,13 +70,7 @@ object AutoSave {
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = MapSerializer(String.serializer(), Long.serializer())
 
-    private var prefs: SharedPreferences? = null
-
-    /** Every track's banked listening, in milliseconds, across sittings. */
-    private val totals = mutableMapOf<String, Long>()
-
-    /** The length each track was last known to be, for the half of it. */
-    private val durations = mutableMapOf<String, Long>()
+    private var session: AutoSaveSession? = null
 
     /** The playing track's road to its save, as the Downloads page draws it. */
     data class Progress(val song: Song, val heardMs: Long, val durationMs: Long)
@@ -73,10 +81,95 @@ object AutoSave {
      * The currently playing track's banked-plus-this-sitting listening
      * against its length, published on every sampler tick and cleared when
      * playback stops. The Downloads page's one auto-save row is drawn from
-     * this and nothing else reads it; it is a view, not a record — [totals]
-     * are the record.
+     * this and nothing else reads it; it is a view, not a record — the
+     * session's totals are the record.
      */
     val progress: StateFlow<Progress?> = _progress.asStateFlow()
+
+    /**
+     * One tick of the player's sampler, on the track that is playing.
+     *
+     * [durationMs] is the player's figure when it has one; the row's stated
+     * runtime stands in until it does.
+     */
+    @Synchronized
+    fun onSample(context: Context, song: Song, durationMs: Long) {
+        val current = ensureLoaded(context)
+        val candidate = current.onSample(
+            song = song,
+            durationMs = durationMs,
+            unbounded = durationMs == C.TIME_UNSET,
+            nowMs = System.currentTimeMillis(),
+        )
+        _progress.value = current.progress
+        if (candidate != null) maybeSave(context, candidate)
+    }
+
+    /** Playback stopped or paused: bank whatever this sitting amounted to. */
+    @Synchronized
+    fun onStopped() {
+        session?.onStopped()
+        _progress.value = null
+    }
+
+    /** Ask for the download, if this track has earned one and hasn't got one. */
+    private fun maybeSave(context: Context, song: Song) {
+        val id = song.videoId
+        if (id in Downloads.saved.value) return
+        val state = Downloads.active.value[id]
+        if (state is DownloadState.Queued || state is DownloadState.Running) return
+        // Refused quietly rather than through [Downloads.enqueue], which
+        // would leave a failed row in the manager for a download nobody
+        // tapped for. The totals stand, so this is asked again on the next
+        // tick of a later listen.
+        if (!AppSettings.downloadsAllowedNow && !Downloads.servableFromCache(id)) return
+        Log.d(TAG, "$id listened past halfway; saving it")
+        Downloads.enqueue(context.applicationContext, song)
+    }
+
+    private fun ensureLoaded(context: Context): AutoSaveSession {
+        session?.let { return it }
+        val loaded = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val totals = runCatching {
+            json.decodeFromString(serializer, loaded.getString(KEY_TOTALS, null) ?: "{}")
+        }.getOrDefault(emptyMap())
+        val durations = runCatching {
+            json.decodeFromString(serializer, loaded.getString(KEY_DURATIONS, null) ?: "{}")
+        }.getOrDefault(emptyMap())
+        lateinit var created: AutoSaveSession
+        created = AutoSaveSession(
+            totals = totals.toMutableMap(),
+            durations = durations.toMutableMap(),
+            persist = {
+                loaded.edit()
+                    .putString(KEY_TOTALS, json.encodeToString(serializer, created.totals))
+                    .putString(KEY_DURATIONS, json.encodeToString(serializer, created.durations))
+                    .apply()
+            },
+        )
+        session = created
+        return created
+    }
+}
+
+/**
+ * AutoSave's accounting, apart from Android: the sampler ticks, the
+ * banked totals and the save decision, with time and persistence
+ * supplied by the caller. [onSample] returns the song that has earned
+ * a save on this tick, or null; whether the download door is open
+ * (already saved, queued, downloads allowed) stays the caller's check.
+ */
+internal class AutoSaveSession(
+    /** Every track's banked listening, in milliseconds, across sittings. */
+    val totals: MutableMap<String, Long> = mutableMapOf(),
+    /** The length each track was last known to be, for the half of it. */
+    val durations: MutableMap<String, Long> = mutableMapOf(),
+    private val persist: () -> Unit = {},
+) {
+    /** What the Downloads page should draw now, or null for no row. */
+    var progress: AutoSave.Progress? = null
+        private set
 
     private var currentId: String? = null
     private var currentSong: Song? = null
@@ -93,50 +186,46 @@ object AutoSave {
     private var sessionMs = 0L
     private var lastSampleAt = 0L
 
-    /**
-     * One tick of the player's sampler, on the track that is playing.
-     *
-     * [durationMs] is the player's figure when it has one; the row's stated
-     * runtime stands in until it does.
-     */
-    @Synchronized
-    fun onSample(context: Context, song: Song, durationMs: Long) {
-        ensureLoaded(context)
-        val now = System.currentTimeMillis()
-        if (song.videoId != currentId) {
+    fun onSample(song: Song, durationMs: Long, unbounded: Boolean, nowMs: Long): Song? {
+        // Origin is part of the session's identity, not just the track:
+        // the same upload replayed from Search straight after the Video
+        // tab (or the reverse) is a new sitting for banking purposes,
+        // even though the id never changed under the sampler.
+        if (song.videoId != currentId ||
+            song.isVideoTabOrigin != (currentSong?.isVideoTabOrigin == true)
+        ) {
             commitSession()
             currentId = song.videoId
             currentSong = song
             sessionMs = 0L
-            lastSampleAt = now
-            currentDurationUnbounded = durationMs == C.TIME_UNSET
+            lastSampleAt = nowMs
+            currentDurationUnbounded = unbounded
             currentDurationMs = durationMs.takeIf { it > 0 } ?: song.durationMillis()
             publishProgress()
-            return
+            return null
         }
-        val step = (now - lastSampleAt).coerceIn(0L, MAX_STEP_MS)
-        lastSampleAt = now
-        if (durationMs == C.TIME_UNSET) {
+        val step = (nowMs - lastSampleAt).coerceIn(0L, MAX_STEP_MS)
+        lastSampleAt = nowMs
+        if (unbounded) {
             currentDurationUnbounded = true
         } else if (durationMs > 0) {
             currentDurationUnbounded = false
             currentDurationMs = durationMs
         }
-        if (step <= 0L) return
+        if (step <= 0L) return null
         sessionMs += step
         publishProgress()
-        maybeSave(context)
+        return saveCandidate()
     }
 
     /** Playback stopped or paused: bank whatever this sitting amounted to. */
-    @Synchronized
     fun onStopped() {
         commitSession()
         currentId = null
         currentSong = null
         currentDurationUnbounded = false
         sessionMs = 0L
-        _progress.value = null
+        progress = null
     }
 
     /**
@@ -158,18 +247,18 @@ object AutoSave {
     private fun publishProgress() {
         val song = currentSong
         val id = currentId
-        if (song == null || id == null || song.localUri != null) {
-            _progress.value = null
+        if (song == null || id == null || song.localUri != null || song.isVideoTabOrigin) {
+            progress = null
             return
         }
         // No road-to-the-save row for a save that will never happen.
         if (lengthExcluded()) {
-            _progress.value = null
+            progress = null
             return
         }
         val length = currentDurationMs.takeIf { it > 0 } ?: durations[id] ?: 0L
         val heard = (totals[id] ?: 0L) + if (length > 0) min(sessionMs, length) else sessionMs
-        _progress.value = Progress(song, heard, length)
+        progress = AutoSave.Progress(song, heard, length)
     }
 
     /**
@@ -182,6 +271,9 @@ object AutoSave {
     private fun commitSession() {
         val id = currentId ?: return
         if (sessionMs <= 0L) return
+        // Video-tab listening is not banked (see [AutoSave]): the
+        // sitting is discarded, totals and durations untouched.
+        if (currentSong?.isVideoTabOrigin == true) return
         val length = currentDurationMs.takeIf { it > 0 } ?: durations[id] ?: 0L
         val contribution = if (length > 0) min(sessionMs, length) else sessionMs
         totals[id] = (totals[id] ?: 0L) + contribution
@@ -189,67 +281,42 @@ object AutoSave {
         persist()
     }
 
-    /** Ask for the download, if this track has earned one and hasn't got one. */
-    private fun maybeSave(context: Context) {
-        val song = currentSong ?: return
+    /** The song that has earned a save on this tick, or null. */
+    private fun saveCandidate(): Song? {
+        val song = currentSong ?: return null
         val id = song.videoId
         // The listener's own files are already saved in every sense that
         // matters here.
-        if (song.localUri != null) return
+        if (song.localUri != null) return null
+        // Watched on the Video tab: never a candidate, however much of
+        // it was heard there or banked from elsewhere before.
+        if (song.isVideoTabOrigin) return null
         // Too long, or no end at all: never a candidate. The download
         // button stays theirs to tap for it.
-        if (lengthExcluded()) return
-        val length = currentDurationMs.takeIf { it > 0 } ?: durations[id] ?: return
-        if (length <= 0) return
+        if (lengthExcluded()) return null
+        val length = currentDurationMs.takeIf { it > 0 } ?: durations[id] ?: return null
+        if (length <= 0) return null
         val heard = (totals[id] ?: 0L) + min(sessionMs, length)
-        if (heard < length / 2) return
-        if (id in Downloads.saved.value) return
-        val state = Downloads.active.value[id]
-        if (state is DownloadState.Queued || state is DownloadState.Running) return
-        // Refused quietly rather than through [Downloads.enqueue], which
-        // would leave a failed row in the manager for a download nobody
-        // tapped for. The totals stand, so this is asked again on the next
-        // tick of a later listen.
-        if (!AppSettings.downloadsAllowedNow && !Downloads.servableFromCache(id)) return
-        Log.d(TAG, "$id listened past halfway; saving it")
-        Downloads.enqueue(context.applicationContext, song)
+        if (heard < length / 2) return null
+        return song
     }
 
-    private fun ensureLoaded(context: Context) {
-        if (prefs != null) return
-        val loaded = context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs = loaded
-        runCatching {
-            json.decodeFromString(serializer, loaded.getString(KEY_TOTALS, null) ?: "{}")
-        }.getOrDefault(emptyMap()).let { totals.putAll(it) }
-        runCatching {
-            json.decodeFromString(serializer, loaded.getString(KEY_DURATIONS, null) ?: "{}")
-        }.getOrDefault(emptyMap()).let { durations.putAll(it) }
+    companion object {
+        /** As [com.music.bitchord.data.stats.ListeningRecorder]'s cap, for the same reason. */
+        const val MAX_STEP_MS = 8_000L
+
+        /**
+         * The longest track auto-save will touch, in milliseconds: fifteen
+         * minutes.
+         *
+         * Past that, a "song" is usually something else wearing a song's
+         * clothes — a whole album uploaded as one video, a concert, a mix —
+         * and half of it is a file of a hundred megabytes or more, spending a
+         * real share of the storage cap on something nobody asked to keep.
+         * This gates only the automatic save; the manual download button is
+         * untouched, and a track whose length is simply unknown stays a
+         * candidate.
+         */
+        const val AUTO_SAVE_MAX_DURATION_MS = 15 * 60 * 1_000L
     }
-
-    private fun persist() {
-        val store = prefs ?: return
-        store.edit()
-            .putString(KEY_TOTALS, json.encodeToString(serializer, totals))
-            .putString(KEY_DURATIONS, json.encodeToString(serializer, durations))
-            .apply()
-    }
-
-    /** As [com.music.bitchord.data.stats.ListeningRecorder]'s cap, for the same reason. */
-    private const val MAX_STEP_MS = 8_000L
-
-    /**
-     * The longest track auto-save will touch, in milliseconds: fifteen
-     * minutes.
-     *
-     * Past that, a "song" is usually something else wearing a song's
-     * clothes — a whole album uploaded as one video, a concert, a mix —
-     * and half of it is a file of a hundred megabytes or more, spending a
-     * real share of the storage cap on something nobody asked to keep.
-     * This gates only the automatic save; the manual download button is
-     * untouched, and a track whose length is simply unknown stays a
-     * candidate.
-     */
-    private const val AUTO_SAVE_MAX_DURATION_MS = 15 * 60 * 1_000L
 }

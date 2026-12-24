@@ -2,6 +2,7 @@ package com.music.bitchord.data
 
 import com.music.bitchord.data.model.EntityType
 import com.music.bitchord.data.model.HomeShelf
+import com.music.bitchord.data.model.PlaybackSourceType
 import com.music.bitchord.data.model.SearchHistoryEntity
 import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.ShelfLayout
@@ -129,6 +130,12 @@ object VideoFeed {
                         // feed could not confirm as a video must not
                         // become one by being queued from here.
                         isVideo = item.isVideo,
+                        // Phase 1D: seed and every Up-next row carry
+                        // the Video origin, so AutoSave can refuse
+                        // them however playback reaches them. The
+                        // QueueSource at the tap site stamps the
+                        // same type (plus shelf title) over this.
+                        playbackSourceType = PlaybackSourceType.VIDEO,
                     )
                 }
             }
