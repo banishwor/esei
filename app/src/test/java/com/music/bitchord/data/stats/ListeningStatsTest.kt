@@ -142,6 +142,70 @@ class ListeningStatsTest {
         assertTrue(days.map { it.toString() }.contains(summary.busiestDay))
     }
 
+    private fun trackBucket(month: YearMonth, tracks: List<TrackEntry>) = StoredBucket(
+        month = month.toString(),
+        tracks = tracks,
+        artists = emptyList(),
+        albums = emptyList(),
+        hours = List(24) { 0L },
+        days = emptyMap(),
+    )
+
+    private fun track(id: String, last: Long, podcast: Boolean = false) = TrackEntry(
+        id = id,
+        title = "Title $id",
+        artist = "Artist",
+        album = "Album",
+        art = "art-$id",
+        ms = 60_000,
+        plays = 1,
+        last = last,
+        podcast = podcast,
+    )
+
+    /**
+     * Recent means the current and previous month, newest first: a track in
+     * both months is one row at its latest play, podcasts and anything older
+     * than last month stay out, and the limit cuts from the newest end.
+     */
+    @Test
+    fun `recent tracks span current and previous month, newest first`() = runTest {
+        val dir = Files.createTempDirectory("listening").toFile()
+        pointAt(dir)
+        val now = YearMonth.now()
+        seed(
+            dir,
+            trackBucket(
+                now,
+                listOf(
+                    track("newest", last = 300),
+                    track("both-months", last = 200),
+                    track("episode", last = 400, podcast = true),
+                    track("no-recency", last = 0),
+                ),
+            ),
+        )
+        seed(
+            dir,
+            trackBucket(
+                now.minusMonths(1),
+                listOf(
+                    track("both-months", last = 100),
+                    track("last-month", last = 250),
+                ),
+            ),
+        )
+        seed(dir, trackBucket(now.minusMonths(2), listOf(track("too-old", last = 500))))
+
+        val recent = ListeningStats.recentTracks(limit = 5)
+
+        assertEquals(listOf("newest", "last-month", "both-months"), recent.map { it.videoId })
+        assertEquals("Title newest", recent.first().title)
+        assertEquals("art-newest", recent.first().thumbnailUrl)
+        assertEquals(listOf("newest", "last-month"), ListeningStats.recentTracks(limit = 2).map { it.videoId })
+        assertTrue(ListeningStats.recentTracks(limit = 0).isEmpty())
+    }
+
     /** A month that cannot be parsed is dropped by [ListeningStats.read], not by the page. */
     @Test
     fun `unreadable month is skipped rather than thrown`() = runTest {
