@@ -375,4 +375,13 @@ class VideoFeedTest {
         assertEquals("Manipur Song after:2026-11-24", VideoFeed.defaultQuery("2026-12-24"))
         assertEquals("Manipur Song after:2025-12-28", VideoFeed.defaultQuery("2026-01-31"))
     }
+
+    @Test
+    fun backupQueryKeepsTheLastMonthWindow() {
+        // The backup widens the wording only: same after: boundary as
+        // the seed, so a thin month stays a short shelf instead of
+        // refilling with all-time uploads.
+        assertEquals("Manipuri song after:2026-11-24", VideoFeed.backupQuery("2026-12-24"))
+        assertEquals("Manipuri song after:2025-12-28", VideoFeed.backupQuery("2026-01-31"))
+    }
 }

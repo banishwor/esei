@@ -28,7 +28,13 @@ object VideoFeed {
     /** Bani's seed for the default shelf, Videos filter, last month. */
     const val DEFAULT_QUERY = "Manipur Song"
 
-    /** Asked only when the last-month answer is thin; all-time. */
+    /**
+     * Asked only when the last-month answer is thin. Same last-month
+     * window as the seed (see [backupQuery]): the backup widens the
+     * wording, never the date — an all-time answer would refill the
+     * "New Manipuri songs" shelf with old uploads, and a short shelf
+     * is fine.
+     */
     const val BACKUP_QUERY = "Manipuri song"
 
     /** Fewer playable defaults than this and the backup query is asked too. */
@@ -60,14 +66,19 @@ object VideoFeed {
      * query text, as it does on youtube.com. [today] is ISO `yyyy-MM-dd`,
      * passed in so this stays pure and testable.
      */
-    fun defaultQuery(today: String): String {
+    fun defaultQuery(today: String): String = lastMonthQuery(DEFAULT_QUERY, today)
+
+    /** The backup seed under the same last-month window; see [BACKUP_QUERY]. */
+    fun backupQuery(today: String): String = lastMonthQuery(BACKUP_QUERY, today)
+
+    private fun lastMonthQuery(seed: String, today: String): String {
         val (year, month, day) = today.split("-").map { it.toInt() }
         // One calendar month back, clamped by construction: the operator
         // only needs the month boundary, not an exact day count.
         val fromYear = if (month == 1) year - 1 else year
         val fromMonth = if (month == 1) 12 else month - 1
         val fromDay = minOf(day, 28)
-        return "$DEFAULT_QUERY after:%04d-%02d-%02d".format(fromYear, fromMonth, fromDay)
+        return "$seed after:%04d-%02d-%02d".format(fromYear, fromMonth, fromDay)
     }
 
     /**
