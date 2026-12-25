@@ -2,17 +2,20 @@ package com.music.bitchord.ui.screens
 
 import com.music.bitchord.sharedui.resources.*
 import org.jetbrains.compose.resources.stringResource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,7 +74,17 @@ fun VideoScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = contentPadding,
+            // Bani's phone verdict on the compact header: still too
+            // tall above the first shelf. The shared padding clears
+            // the whole top bar plus its gap, but the bar's leading
+            // end is empty on a root tab, so the slim title row can
+            // ride up into that space (Home lifts its heading the
+            // same way) instead of stacking a second header under it.
+            contentPadding = PaddingValues(
+                top = (contentPadding.calculateTopPadding() - VIDEO_TITLE_LIFT)
+                    .coerceAtLeast(0.dp),
+                bottom = contentPadding.calculateBottomPadding(),
+            ),
         ) {
             item(key = "title") {
                 Row(
@@ -83,24 +96,46 @@ fun VideoScreen(
                         .padding(
                             start = PAGE_GUTTER,
                             end = PAGE_GUTTER,
-                            top = 2.dp,
-                            bottom = 8.dp,
+                            bottom = 4.dp,
                         ),
                 ) {
                     Text(
                         text = stringResource(Res.string.video),
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     if (onSearchClick != null) {
                         Spacer(Modifier.weight(1f))
-                        IconButton(onClick = onSearchClick) {
+                        IconButton(
+                            onClick = onSearchClick,
+                            modifier = Modifier.size(40.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = stringResource(Res.string.search),
                                 tint = MaterialTheme.colorScheme.onBackground,
                             )
                         }
+                    }
+                }
+            }
+            // A visible spinner while shelves load. The skeleton
+            // alone read as "nothing happening" on Bani's phone,
+            // and the pull-refresh indicator is deliberately empty
+            // (the top bar's puck is easy to miss), so first load
+            // and refresh both spin here, above whatever is shown.
+            if (state is UiState.Loading || refreshing) {
+                item(key = "feed-loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(36.dp),
+                            strokeWidth = 3.dp,
+                        )
                     }
                 }
             }
@@ -126,3 +161,6 @@ fun VideoScreen(
         }
     }
 }
+
+/** How far the slim title row rides up into the top bar's empty leading space. */
+private val VIDEO_TITLE_LIFT = 16.dp
