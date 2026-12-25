@@ -210,6 +210,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _video = MutableStateFlow<UiState<List<HomeShelf>>>(UiState.Loading)
     val video: StateFlow<UiState<List<HomeShelf>>> = _video.asStateFlow()
 
+    /**
+     * The watch page's channel-tap shelf: "More from <channel>" for
+     * the channel last tapped there, or null while it is folded away.
+     * [channel] is the cleaned channel name the shelf belongs to, so
+     * the page can hide it the moment playback moves to another
+     * channel instead of showing one singer's shelf under another's
+     * video.
+     */
+    data class ChannelShelf(
+        val channel: String,
+        val songs: List<Song> = emptyList(),
+        val loading: Boolean = false,
+    )
+
+    private val _channelShelf = MutableStateFlow<ChannelShelf?>(null)
+    val channelShelf: StateFlow<ChannelShelf?> = _channelShelf.asStateFlow()
+    private var channelShelfJob: Job? = null
+
     private val _selectedMoodGenre = MutableStateFlow<MoodGenre?>(null)
     val selectedMoodGenre: StateFlow<MoodGenre?> = _selectedMoodGenre.asStateFlow()
 
@@ -1935,6 +1953,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             UiState.Error(text(R.string.nothing_to_explore))
         } else {
             UiState.Success(shelves)
+        }
+    }
+
+    /**
+     * Channel tap on the watch page: fold the shelf away if this
+     * channel's is already up, otherwise fetch it — one Videos
+     * search for the channel's name, kept to that channel's own
+     * uploads by [VideoFeed.sameChannelShelf]. A failed search is an
+     * empty shelf, not an error page over a playing video. The
+     * previous fetch is cancelled, so a slow answer for a channel
+     * already left can never land under the new one.
+     */
+    fun toggleChannelShelf(artist: String, currentVideoId: String?) {
+        val channel = VideoFeed.channelName(artist)
+        if (channel.isEmpty()) return
+        if (_channelShelf.value?.channel == channel) {
+            channelShelfJob?.cancel()
+            _channelShelf.value = null
+            return
+        }
+        _channelShelf.value = ChannelShelf(channel = channel, loading = true)
+        channelShelfJob?.cancel()
+        channelShelfJob = viewModelScope.launch {
+            val songs = VideoFeed.sameChannelShelf(
+                artist = artist,
+                results = videoSearch(channel),
+                currentVideoId = currentVideoId,
+            )
+            // Only the fetch still wanted may land: a toggle-off or a
+            // newer channel tap has already replaced this state.
+            if (_channelShelf.value?.channel == channel) {
+                _channelShelf.value = ChannelShelf(channel = channel, songs = songs)
+            }
         }
     }
 

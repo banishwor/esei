@@ -25,6 +25,7 @@
     <string name="video">วิดีโอ</string>
     <string name="video_shelf_most_searched">ค้นหามากที่สุด</string>
     <string name="video_shelf_new_manipuri">เพลงมณีปุระใหม่</string>
+    <string name="more_from_channel">เพิ่มเติมจาก %1$s</string>
     <string name="home">หน้าแรก</string>
     <string name="play">เล่น</string>
     <string name="show_video_controls">แสดงตัวควบคุม</string>

@@ -1020,6 +1020,7 @@ private fun BitChordApp(
     val exploreState by viewModel.explore.collectAsStateWithLifecycle()
     val mixesState by viewModel.mixes.collectAsStateWithLifecycle()
     val videoState by viewModel.video.collectAsStateWithLifecycle()
+    val channelShelf by viewModel.channelShelf.collectAsStateWithLifecycle()
     val selectedMoodGenre by viewModel.selectedMoodGenre.collectAsStateWithLifecycle()
     val moodGenreShelves by viewModel.moodGenreShelves.collectAsStateWithLifecycle()
     val libraryState by viewModel.library.collectAsStateWithLifecycle()
@@ -4191,6 +4192,55 @@ private fun BitChordApp(
                                             }
                                         },
                                         onUpNextLongPress = openSongMenu,
+                                        // Channel tap folds the same-channel
+                                        // shelf open. It stands only while
+                                        // the playing video is that
+                                        // channel's; a row tap plays the
+                                        // shelf as the watch queue, Video
+                                        // origin and watch context intact,
+                                        // so nothing here auto-saves.
+                                        onChannelClick = {
+                                            player.song?.let { current ->
+                                                viewModel.toggleChannelShelf(
+                                                    current.artist,
+                                                    current.videoId,
+                                                )
+                                            }
+                                        },
+                                        channelShelfTitle = channelShelf
+                                            ?.takeIf { shelf ->
+                                                shelf.channel == VideoFeed.channelName(
+                                                    player.song?.artist.orEmpty(),
+                                                )
+                                            }
+                                            ?.let { shelf ->
+                                                stringResource(
+                                                    R.string.more_from_channel,
+                                                    shelf.channel,
+                                                )
+                                            },
+                                        channelShelf = channelShelf
+                                            ?.takeIf { shelf ->
+                                                shelf.channel == VideoFeed.channelName(
+                                                    player.song?.artist.orEmpty(),
+                                                )
+                                            }
+                                            ?.songs,
+                                        channelShelfLoading = channelShelf?.loading == true,
+                                        onChannelShelfClick = { index ->
+                                            channelShelf?.let { shelf ->
+                                                MusicOnlyPlayback.enterWatchContext()
+                                                playFrom(
+                                                    shelf.songs,
+                                                    index,
+                                                    QueueSource(
+                                                        shelf.channel,
+                                                        PlaybackSourceType.VIDEO,
+                                                        MusicOnlyPlayback.WATCH_SOURCE_ID,
+                                                    ),
+                                                )
+                                            }
+                                        },
                                         // The same AutoPlay answer the full
                                         // player draws (party-aware), toggled
                                         // through the service as there.

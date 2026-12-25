@@ -255,6 +255,55 @@ class VideoFeedTest {
     }
 
     @Test
+    fun channelNameDropsTopicSuffixAndViewTail() {
+        assertEquals("Sana", VideoFeed.channelName("Sana - Topic"))
+        assertEquals("Sana", VideoFeed.channelName("Sana • 12K views"))
+        assertEquals("Sana Leima", VideoFeed.channelName("  Sana Leima  "))
+        assertEquals("", VideoFeed.channelName(""))
+    }
+
+    @Test
+    fun sameChannelShelfKeepsOnlyThatChannelsVideos() {
+        fun row(
+            id: String,
+            artist: String,
+            isVideo: Boolean = true,
+            duration: String? = "3:30",
+        ) = Song(
+            videoId = id,
+            title = "Title $id",
+            artist = artist,
+            thumbnailUrl = null,
+            durationText = duration,
+            isVideo = isVideo,
+        )
+        val shelf = VideoFeed.sameChannelShelf(
+            artist = "Sana - Topic",
+            results = listOf(
+                row("current", "Sana"),
+                row("same1", "sana"),
+                row("other-channel", "Leima"),
+                row("same2", "Sana • 12K views"),
+                row("same1", "Sana"),
+                row("short", "Sana", duration = "0:45"),
+                row("catalogue", "Sana", isVideo = false),
+            ),
+            currentVideoId = "current",
+        )
+        // Same credit only (Topic/case/view tail fold together),
+        // playing video and repeats out, Shorts/catalogue out.
+        assertEquals(listOf("same1", "same2"), shelf.map { it.videoId })
+        // Video origin on every row: playing from the shelf must
+        // never auto-save.
+        assertTrue(shelf.all { it.playbackSourceType == PlaybackSourceType.VIDEO })
+        assertTrue(shelf.all { it.isVideoTabOrigin })
+        // A blank credit shelves nothing rather than every blank row.
+        assertTrue(
+            VideoFeed.sameChannelShelf("", listOf(row("x", "")), null).isEmpty(),
+        )
+    }
+
+    @Test
     fun defaultQueryIsLastMonth() {
         assertEquals("Manipur Song after:2026-11-24", VideoFeed.defaultQuery("2026-12-24"))
         assertEquals("Manipur Song after:2025-12-28", VideoFeed.defaultQuery("2026-01-31"))

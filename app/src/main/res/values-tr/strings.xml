@@ -26,6 +26,7 @@
     <string name="video">Video</string>
     <string name="video_shelf_most_searched">En çok aranan</string>
     <string name="video_shelf_new_manipuri">Yeni Manipuri şarkıları</string>
+    <string name="more_from_channel">%1$s kanalından daha fazla</string>
     <string name="home">Ana sayfa</string>
     <string name="play">Çal</string>
     <string name="show_video_controls">Kontrolleri göster</string>

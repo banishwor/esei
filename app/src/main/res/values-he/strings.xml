@@ -28,6 +28,7 @@
     <string name="video">וידאו</string>
     <string name="video_shelf_most_searched">המחופש ביותר</string>
     <string name="video_shelf_new_manipuri">שירים מניפוריים חדשים</string>
+    <string name="more_from_channel">עוד מ־%1$s</string>
     <string name="home">בית</string>
     <string name="play">הפעלה</string>
     <string name="show_video_controls">הצג פקדים</string>

@@ -27,6 +27,7 @@
     <string name="video">Vidéo</string>
     <string name="video_shelf_most_searched">Plus recherché</string>
     <string name="video_shelf_new_manipuri">Nouvelles chansons manipuri</string>
+    <string name="more_from_channel">Plus de %1$s</string>
     <string name="home">Accueil</string>
     <string name="play">Lecture</string>
     <string name="show_video_controls">Afficher les commandes</string>
