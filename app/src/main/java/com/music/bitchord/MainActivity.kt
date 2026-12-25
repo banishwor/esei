@@ -111,6 +111,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -4701,6 +4702,56 @@ private fun BitChordApp(
                         pageColor = chromePageColor,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
+
+                    // Return to video: the mini player is hidden inside the
+                    // Video tab, so after Back/swipe-down from the watch page
+                    // this small pill is the direct way back — including
+                    // after auto-advance to a video not in the feed. It only
+                    // reopens the page: no requeue, no seek, same position.
+                    val returnSong = player.song?.takeIf {
+                        selectedTab == TAB_VIDEO && !showWatchPage &&
+                            route == null && detail == null &&
+                            selectedMoodGenre == null && !showRadioPage &&
+                            it.isVideoWatchRow && MusicOnlyPlayback.watchContextActive()
+                    }
+                    if (returnSong != null) Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 148.dp, start = 24.dp, end = 24.dp)
+                            .widthIn(max = 420.dp)
+                            .clickable(role = Role.Button) { showWatchPage = true },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(
+                                start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp,
+                            ),
+                        ) {
+                            Icon(
+                                BitChordIcons.TabVideo,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.now_playing) +
+                                    " · " + returnSong.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(
+                                BitChordIcons.ChevronRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
 
                     // Whichever bar is drawing reports its height here, for the
                     // guard to read at layout — never in composition, see the guard.
