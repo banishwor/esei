@@ -84,11 +84,18 @@ class PresentationMenuTest {
     fun `audio only latches for the watch queue until a fresh watch tap`() {
         var context = WatchContext().enter().audioOnly()
         assertFalse(context.active)
-        // The next Up-next row must not turn the picture back on.
+        // The conversion latch itself: this is what lets the queue
+        // count as listening for auto-save from here on.
+        assertTrue(context.hidePicture)
+        // The next Up-next row must not turn the picture back on,
+        // and stays converted to listening with the queue.
         context = context.onCurrent(isWatchRow = true)
         assertFalse(context.active)
-        // Tapping a video to watch again is the way back.
+        assertTrue(context.hidePicture)
+        // Tapping a video to watch again is the way back, and ends
+        // the conversion with the latch.
         assertTrue(context.enter().active)
+        assertFalse(context.enter().hidePicture)
         // A non-watch track clears the latch.
         val cleared = WatchContext().enter().audioOnly().onCurrent(isWatchRow = false)
         assertTrue(cleared.onCurrent(isWatchRow = true).active)

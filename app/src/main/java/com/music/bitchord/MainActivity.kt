@@ -4192,6 +4192,18 @@ private fun BitChordApp(
                                             MusicOnlyPlayback.audioOnlyFromWatch(
                                                 player.song?.videoId,
                                             )
+                                            // Conversion is the trigger:
+                                            // watched time counts toward
+                                            // the auto-save half, and a
+                                            // track already past it is
+                                            // saved now, not later.
+                                            player.song?.let { song ->
+                                                AutoSave.onListenOnlyConversion(
+                                                    context,
+                                                    song,
+                                                    player.durationMs,
+                                                )
+                                            }
                                             watchFullscreen = false
                                             showWatchPage = false
                                         },

@@ -8056,7 +8056,16 @@ class PlaybackService : MediaLibraryService() {
                         // The same ticks, for the other question they answer:
                         // whether this track has been listened to enough to be
                         // worth saving — see [AutoSave].
-                        AutoSave.onSample(this@PlaybackService, it, player.duration)
+                        AutoSave.onSample(
+                            this@PlaybackService,
+                            it,
+                            player.duration,
+                            // "Audio only" converted this watch queue to
+                            // listening: the auto-save rule starts there,
+                            // watched time counting toward the half.
+                            listenOnlyConverted =
+                                MusicOnlyPlayback.isListenOnlyConverted(it),
+                        )
                     }
                     // Only two primitive preference values. Queue JSON is
                     // written from onTimelineChanged, never from this loop.
