@@ -875,7 +875,7 @@
     <string name="convert_to_audio">Play audio version</string>
     <string name="convert_to_video">Play video version</string>
     <string name="watch_video">Watch video</string>
-    <string name="audio_only">Audio only</string>
+    <string name="listen_only">Listen only</string>
     <string name="finding_audio_version">Finding the audio version…</string>
     <string name="finding_video_version">Finding the video version…</string>
     <string name="version_lookup_failed">Couldn’t look for the other version. Check your connection and try again.</string>
@@ -1782,7 +1782,7 @@
     <string name="audio_mode">Audio</string>
     <string name="video_mode">Video</string>
     <string name="playback_mode">Audio or video</string>
-    <string name="playback_mode_subtitle">Audio plays the track without loading any video. Video shows the music video picture. The choice is remembered. For one song, use Watch video or Audio only in its menu.</string>
+    <string name="playback_mode_subtitle">Audio plays the track without loading any video. Video shows the music video picture. The choice is remembered. For one song, use Watch video or Listen only in its menu.</string>
     <string name="fullscreen">全屏</string>
     <string name="exit_fullscreen">退出全屏</string>
 </resources>

@@ -178,7 +178,7 @@ fun SongActionsMenu(
      * swap, which is a different question (which recording).
      */
     onTogglePresentation: (() -> Unit)? = null,
-    /** True when the picture is showing, so the row offers "Audio only". */
+    /** True when the picture is showing, so the row offers "Listen only". */
     presentationPictureShowing: Boolean = false,
     /** Which cut is playing now, so the row can offer the other one. */
     isAudioVersion: Boolean = false,
@@ -309,7 +309,7 @@ fun SongActionsMenu(
                 ActionRow(
                     icon = if (presentationPictureShowing) SfIcons.MusicNote else SfIcons.Video,
                     label = stringResource(
-                        if (presentationPictureShowing) R.string.audio_only
+                        if (presentationPictureShowing) R.string.listen_only
                         else R.string.watch_video,
                     ),
                     accent = palette.accent,

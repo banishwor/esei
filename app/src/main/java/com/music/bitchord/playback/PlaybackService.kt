@@ -1427,7 +1427,7 @@ class PlaybackService : MediaLibraryService() {
                 return
             }
 
-            // A per-track picture choice ("Watch video" / "Audio only" in
+            // A per-track picture choice ("Watch video" / "Listen only" in
             // the song menu) lasts for this play of the track: moving on
             // spends every other track's, so a replay starts from the
             // global Audio/Video preference again.
@@ -8060,7 +8060,7 @@ class PlaybackService : MediaLibraryService() {
                             this@PlaybackService,
                             it,
                             player.duration,
-                            // "Audio only" converted this watch queue to
+                            // "Listen only" converted this watch queue to
                             // listening: the auto-save rule starts there,
                             // watched time counting toward the half.
                             listenOnlyConverted =

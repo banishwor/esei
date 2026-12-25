@@ -49,9 +49,10 @@ import kotlin.math.min
  * are keyed by track alone, so banking Video listening would let 40%
  * watched there plus 20% heard from Search cross half and save a track the
  * Video rule says must not be saved by watching. The one way out is the
- * listener's own: "Audio only" on the watch page converts the watch queue
- * to listening (see [onSample]'s `listenOnlyConverted`), and from that
- * conversion the ordinary rule applies to the queue — watched time
+ * listener's own: "Listen only" — watch page or song menu, one
+ * action — converts the watch queue to listening (see [onSample]'s
+ * `listenOnlyConverted`), and from that conversion the ordinary
+ * rule applies to the queue — watched time
  * already spent on the playing track counts toward its half, so a track
  * converted past halfway is saved at conversion, while watching alone,
  * without converting, still never saves or banks anything. The same
@@ -118,7 +119,7 @@ object AutoSave {
     }
 
     /**
-     * "Audio only" was just tapped on the watch page for [song]: the
+     * "Listen only" was just tapped for [song], watch page or song menu: the
      * conversion itself is the trigger, so a track already past
      * halfway — watched time counting — is asked for now, playing or
      * paused, rather than on some later sampler tick.
@@ -207,7 +208,7 @@ internal class AutoSaveSession(
 
     /**
      * The sitting under the sampler is a Video-tab play the listener has
-     * converted to listening with "Audio only": eligible like any other
+     * converted to listening with "Listen only": eligible like any other
      * listening, watched time included. Only ever true beside a
      * Video-origin [currentSong].
      */
@@ -258,7 +259,7 @@ internal class AutoSaveSession(
             converted != currentConverted
         ) {
             if (song.videoId == currentId && converted && !currentConverted) {
-                // "Audio only" converted this very play to listening.
+                // "Listen only" converted this very play to listening.
                 // The watched time already spent counts toward the half,
                 // so the sitting carries over whole rather than being
                 // discarded like a Video sitting normally is — and a
@@ -323,7 +324,7 @@ internal class AutoSaveSession(
     }
 
     /**
-     * The listener just tapped "Audio only" for [song]. Returns the
+     * The listener just tapped "Listen only" for [song]. Returns the
      * song if conversion itself earns the save — already past halfway
      * with watched time counting, within the length rule — whether
      * the track is playing under the sampler or paused with its

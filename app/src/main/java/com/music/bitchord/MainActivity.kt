@@ -4188,8 +4188,8 @@ private fun BitChordApp(
                                         },
                                         onFullscreenChange = { watchFullscreen = it },
                                         onBack = { showWatchPage = false },
-                                        onAudioOnly = {
-                                            MusicOnlyPlayback.audioOnlyFromWatch(
+                                        onListenOnly = {
+                                            MusicOnlyPlayback.listenOnlyFromWatch(
                                                 player.song?.videoId,
                                             )
                                             // Conversion is the trigger:
@@ -4935,7 +4935,7 @@ private fun BitChordApp(
 
                     // A mini-player tap in the watch context returns to the
                     // watch page, picture still playing; anywhere else it
-                    // opens the full player as always. Audio only ends the
+                    // opens the full player as always. Listen only ends the
                     // context, so that tap goes back to the full player too.
                     val onMiniExpand: () -> Unit = {
                         if (player.song?.isVideoWatchRow == true &&
@@ -5236,17 +5236,35 @@ private fun BitChordApp(
                 MusicOnlyPlayback.showsPicture(it.videoId)
             } ?: false
             val onTogglePresentation: (() -> Unit)? = presentationSong?.let { video ->
+                // The playing row itself, origin and watch marker
+                // intact: the menu's own song can be an optimistic
+                // version swap standing in for it.
+                val current = player.song?.takeIf { it.videoId == video.videoId } ?: video
                 when (presentationAction(isVideoRow = true, pictureShowing = presentationPictureShowing)) {
                     PresentationAction.WATCH_VIDEO -> {
                         {
                             songActions = null
-                            MusicOnlyPlayback.watch(video.videoId)
+                            MusicOnlyPlayback.watchFromMenu(current)
                         }
                     }
-                    PresentationAction.AUDIO_ONLY -> {
+                    PresentationAction.LISTEN_ONLY -> {
                         {
                             songActions = null
-                            MusicOnlyPlayback.hidePicture(video.videoId)
+                            // One label, one action: on a Video-tab
+                            // play the menu row is the watch page's
+                            // conversion — auto-save starts, watched
+                            // time counts, and the listener lands in
+                            // the music player. Any other play is
+                            // the per-track picture choice as before.
+                            if (MusicOnlyPlayback.listenOnlyFromMenu(current)) {
+                                AutoSave.onListenOnlyConversion(
+                                    context,
+                                    current,
+                                    player.durationMs,
+                                )
+                                watchFullscreen = false
+                                showWatchPage = false
+                            }
                         }
                     }
                     null -> null
