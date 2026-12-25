@@ -38,6 +38,8 @@ import com.music.bitchord.sharedui.resources.audio_mode
 import com.music.bitchord.sharedui.resources.video_mode
 import com.music.bitchord.sharedui.resources.video_quality
 import com.music.bitchord.sharedui.resources.video_quality_auto
+import com.music.bitchord.sharedui.resources.video_quality_mobile_data
+import com.music.bitchord.sharedui.resources.video_quality_wifi
 import com.music.bitchord.ui.haptics.Haptic
 import com.music.bitchord.ui.haptics.rememberHaptics
 import dev.chrisbanes.haze.HazeState
@@ -288,8 +290,10 @@ private fun VideoQualityBox(onClick: () -> Unit) {
 
 /**
  * The quality list, in the same drawer as the audio output: Auto, then every
- * height this video offers, the one playing marked. Picking one holds it from
- * now on — for the next video too, where that video has it.
+ * height this video offers, the one playing marked. Picking one holds it on
+ * this kind of connection from now on — for the next video too, where that
+ * video has it. Both remembered picks are named at the top, so the split is
+ * visible rather than magic.
  */
 @Composable
 internal fun VideoQualitySheet(hazeState: HazeState, onDismiss: () -> Unit) {
@@ -304,6 +308,16 @@ internal fun VideoQualitySheet(hazeState: HazeState, onDismiss: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            val auto = stringResource(Res.string.video_quality_auto)
+            Text(
+                text = stringResource(Res.string.video_quality_wifi) + " " +
+                    (quality.heldUnmetered?.let { "${it}p" } ?: auto) + " · " +
+                    stringResource(Res.string.video_quality_mobile_data) + " " +
+                    (quality.heldMetered?.let { "${it}p" } ?: auto),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.65f),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            )
             QualityRow(
                 name = stringResource(Res.string.video_quality_auto),
                 detail = if (quality.held == null) selected?.let(::videoQualityLabel) else null,
