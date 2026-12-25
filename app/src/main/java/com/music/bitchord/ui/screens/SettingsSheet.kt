@@ -271,6 +271,7 @@ fun SettingsScreen(
     val lyricsBlur by AppSettings.lyricsBlur.collectAsStateWithLifecycle()
     val animatedCanvas by AppSettings.animatedCanvas.collectAsStateWithLifecycle()
     val disableArtistVideo by AppSettings.disableArtistVideo.collectAsStateWithLifecycle()
+    val videoTabEnabled by AppSettings.videoTabEnabled.collectAsStateWithLifecycle()
     val canvasOverCellular by AppSettings.canvasOverCellular.collectAsStateWithLifecycle()
     val signatureApiEnabled by AppSettings.signatureApiEnabled.collectAsStateWithLifecycle()
     val signatureApiUrl by AppSettings.signatureApiUrl.collectAsStateWithLifecycle()
@@ -1422,6 +1423,21 @@ fun SettingsScreen(
                     selectedIndex = PlayerTheme.entries.indexOf(playerTheme),
                     onSelect = { AppSettings.setPlayerTheme(PlayerTheme.entries[it]) },
                     modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
+                )
+            }
+            val videoTabTitle = stringResource(R.string.video_tab)
+            row(videoTabTitle, "video", "tab", "radio", "classic") {
+                SettingsRow(
+                    icon = SfIcons.Video,
+                    title = videoTabTitle,
+                    subtitle = stringResource(R.string.video_tab_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = videoTabEnabled,
+                            onCheckedChange = AppSettings::setVideoTabEnabled,
+                        )
+                    },
+                    onClick = { AppSettings.setVideoTabEnabled(!videoTabEnabled) },
                 )
             }
             val animatedCoverArtTitle = stringResource(R.string.animated_cover_art)

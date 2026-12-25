@@ -695,6 +695,15 @@ object AppSettings {
     val disableArtistVideo = MutableStateFlow(false)
 
     /**
+     * The Video tab (feed, video search, watch page). On by default;
+     * off restores the classic music-first layout — the Radio tab
+     * back in its old slot, Video surfaces hidden. Listening and
+     * search history are untouched either way, and the full player's
+     * own picture (BitChord music-player video) is not this switch.
+     */
+    val videoTabEnabled = MutableStateFlow(true)
+
+    /**
      * Whether [animatedCanvas] is allowed to actually stream on a metered
      * connection, as distinct from the switch that turns the feature off
      * altogether.
@@ -1361,6 +1370,7 @@ object AppSettings {
         }
         animatedCanvas.value = prefs.getBoolean(KEY_ANIMATED_CANVAS, true)
         disableArtistVideo.value = prefs.getBoolean(KEY_DISABLE_ARTIST_VIDEO, false)
+        videoTabEnabled.value = prefs.getBoolean(KEY_VIDEO_TAB_ENABLED, true)
         canvasOverCellular.value = prefs.getBoolean(KEY_CANVAS_OVER_CELLULAR, false)
         disableSpotifyCanvas.value = prefs.getBoolean(KEY_DISABLE_SPOTIFY_CANVAS, false)
         spotifyCanvasAutoHide.value = prefs.getBoolean(KEY_SPOTIFY_CANVAS_AUTO_HIDE, true)
@@ -2114,6 +2124,11 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_DISABLE_ARTIST_VIDEO, value).apply()
     }
 
+    fun setVideoTabEnabled(value: Boolean) {
+        videoTabEnabled.value = value
+        prefs.edit().putBoolean(KEY_VIDEO_TAB_ENABLED, value).apply()
+    }
+
     fun setCanvasOverCellular(value: Boolean) {
         canvasOverCellular.value = value
         prefs.edit().putBoolean(KEY_CANVAS_OVER_CELLULAR, value).apply()
@@ -2847,6 +2862,7 @@ object AppSettings {
     private const val KEY_TRANSLATION_LANGUAGE = "translation_language"
     private const val KEY_ANIMATED_CANVAS = "animated_canvas"
     private const val KEY_DISABLE_ARTIST_VIDEO = "disable_artist_video"
+    private const val KEY_VIDEO_TAB_ENABLED = "video_tab_enabled"
     private const val KEY_CANVAS_OVER_CELLULAR = "canvas_over_cellular"
     private const val KEY_DISABLE_SPOTIFY_CANVAS = "disable_spotify_canvas"
     private const val KEY_SPOTIFY_CANVAS_AUTO_HIDE = "spotify_canvas_auto_hide"
