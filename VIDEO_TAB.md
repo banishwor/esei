@@ -55,12 +55,24 @@ time of writing).
    page; mini-player tap returns to the watch page; global Audio/Video
    setting is never flipped by watching. Back from watch page shows
    PiP-style mini window, not the Now Playing pill.
+8. **Video tab = full YouTube, everything else = YouTube Music.**
+   Search inside the Video tab asks plain youtube.com (WEB client,
+   anonymous — nothing recorded in account or local search history),
+   never the YT Music Videos filter, which buries non-music uploads.
+   Main Search/Home/Library/Explore stay YT Music. Video search rows
+   keep the tab's guards: stated duration over a minute (missing
+   duration drops — the Shorts guard cannot be verified without it),
+   no live/upcoming streams, dedupe, Video origin (no auto-save).
 
 ## Files owned by the Video tab (delete these to remove the feature)
 
 Core:
 - `app/src/main/java/com/music/bitchord/data/VideoFeed.kt` — shelf
   assembly rules (order, caps, seeds, dedupe). Pure and unit-tested.
+- `app/src/main/java/com/music/bitchord/data/VideoYouTubeSearch.kt` —
+  plain youtube.com search for the Video tab (rule 8): videoRenderer
+  parser and guards. The wire call is `Innertube.webSearch` (shared
+  hook, below); everything else about the slice lives here.
 - `sharedUi/src/jvmSharedMain/kotlin/com/music/bitchord/ui/screens/VideoScreen.kt`
   — Video tab feed screen.
 - `app/src/main/java/com/music/bitchord/ui/screens/VideoWatchScreen.kt`
@@ -72,6 +84,7 @@ Core:
 
 Tests:
 - `app/src/test/java/com/music/bitchord/VideoFeedTest.kt`
+- `app/src/test/java/com/music/bitchord/VideoYouTubeSearchTest.kt`
 - `app/src/test/java/com/music/bitchord/VideoShelfDedupeTest.kt`
 - `app/src/test/java/com/music/bitchord/download/AutoSaveOriginTest.kt`
 - `app/src/test/java/com/music/bitchord/download/AutoSaveSessionTest.kt`
@@ -93,7 +106,11 @@ Removing the tab cleanly means reverting the Video-related parts of:
 - `MainActivity.kt` — bottom-bar tab list (Video replaces Radio),
   watch/PiP presentation routing, mini-player behaviour.
 - `ui/MainViewModel.kt` — feed loading, shelf state, search-count
-  recording, watch queue.
+  recording, watch queue, and the one `searchVideos` hook into
+  `VideoYouTubeSearch` (rule 8).
+- `shared/.../data/innertube/Innertube.kt` — `webSearch`, the
+  anonymous plain-youtube.com WEB search call beside `webNext`;
+  removing the tab removes `webSearch` only, `webNext` stays.
 - `playback/PlaybackService.kt` — watch-context latch, auto-save
   pause/resume hooks. **Careful:** AutoSave hooks and the stall
   watchdog also live here and must survive.
@@ -151,7 +168,9 @@ Scope: owned files + hooks listed above. Check, in priority order:
    flipped by watching; mini-player tap returns to watch page.
 4. Feed: shelf order, default filters (last month, 1–10 min), fill-only
    Hindi/English, subscriptions signed-in only, dedupe across shelves,
-   loading spinner visible while shelves load.
+   loading spinner visible while shelves load. Video search is plain
+   YouTube (rule 8) with its guards; main Search stays YT Music and
+   Video searches record nothing anywhere.
 5. Watch page: Up next autoplay, quality switch keeps position,
    buffering spinner centred with play/pause, PiP picture fills window,
    landscape controls reachable, back behaviour.
