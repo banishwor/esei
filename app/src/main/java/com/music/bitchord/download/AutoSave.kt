@@ -48,9 +48,15 @@ import kotlin.math.min
  * auto-saves and never banks listening toward a later save either — totals
  * are keyed by track alone, so banking Video listening would let 40%
  * watched there plus 20% heard from Search cross half and save a track the
- * Video rule says must not be saved by watching. The same upload reached
- * from Search or Home is an ordinary candidate, and the manual download
- * button is untouched everywhere. Downloads run on Wi-Fi and mobile data
+ * Video rule says must not be saved by watching. The one way out is the
+ * listener's own: "Audio only" on the watch page converts the watch queue
+ * to listening (see [onSample]'s `listenOnlyConverted`), and from that
+ * conversion the ordinary rule applies to the queue — watched time
+ * already spent on the playing track counts toward its half, so a track
+ * converted past halfway is saved at conversion, while watching alone,
+ * without converting, still never saves or banks anything. The same
+ * upload reached from Search or Home is an ordinary candidate, and the
+ * manual download button is untouched everywhere. Downloads run on Wi-Fi and mobile data
  * alike, so a track is saved on the connection it crossed the line on; the
  * gate consulted before enqueue stays only as the download queue's own
  * safety net.
@@ -93,9 +99,34 @@ object AutoSave {
      * runtime stands in until it does.
      */
     @Synchronized
-    fun onSample(context: Context, song: Song, durationMs: Long) {
+    fun onSample(
+        context: Context,
+        song: Song,
+        durationMs: Long,
+        listenOnlyConverted: Boolean = false,
+    ) {
         val current = ensureLoaded(context)
         val candidate = current.onSample(
+            song = song,
+            durationMs = durationMs,
+            unbounded = durationMs == C.TIME_UNSET,
+            nowMs = System.currentTimeMillis(),
+            listenOnlyConverted = listenOnlyConverted,
+        )
+        _progress.value = current.progress
+        if (candidate != null) maybeSave(context, candidate)
+    }
+
+    /**
+     * "Audio only" was just tapped on the watch page for [song]: the
+     * conversion itself is the trigger, so a track already past
+     * halfway — watched time counting — is asked for now, playing or
+     * paused, rather than on some later sampler tick.
+     */
+    @Synchronized
+    fun onListenOnlyConversion(context: Context, song: Song, durationMs: Long) {
+        val current = ensureLoaded(context)
+        val candidate = current.convertNow(
             song = song,
             durationMs = durationMs,
             unbounded = durationMs == C.TIME_UNSET,
@@ -173,6 +204,28 @@ internal class AutoSaveSession(
 
     private var currentId: String? = null
     private var currentSong: Song? = null
+
+    /**
+     * The sitting under the sampler is a Video-tab play the listener has
+     * converted to listening with "Audio only": eligible like any other
+     * listening, watched time included. Only ever true beside a
+     * Video-origin [currentSong].
+     */
+    private var currentConverted = false
+
+    /**
+     * Watched time on one Video-tab track, held only against its
+     * conversion to listening. A pause ends the sitting under the
+     * sampler, so without this the watched half of a watch-pause-
+     * convert would be discarded with the Video sitting and Bani's
+     * "watched counts" would hold only for an unpaused conversion.
+     * It is not banked listening: it never enters [totals], a Search
+     * or Home play of the same track cannot redeem it, and it expires
+     * when playback moves to another track. Only conversion redeems
+     * it, into the converted sitting.
+     */
+    private var pendingWatchedId: String? = null
+    private var pendingWatchedMs = 0L
     private var currentDurationMs = 0L
 
     /**
@@ -186,23 +239,74 @@ internal class AutoSaveSession(
     private var sessionMs = 0L
     private var lastSampleAt = 0L
 
-    fun onSample(song: Song, durationMs: Long, unbounded: Boolean, nowMs: Long): Song? {
+    fun onSample(
+        song: Song,
+        durationMs: Long,
+        unbounded: Boolean,
+        nowMs: Long,
+        listenOnlyConverted: Boolean = false,
+    ): Song? {
+        // Conversion is a property of a Video-tab play, not of the track:
+        // a Search/Home play is already ordinary listening.
+        val converted = listenOnlyConverted && song.isVideoTabOrigin
         // Origin is part of the session's identity, not just the track:
         // the same upload replayed from Search straight after the Video
         // tab (or the reverse) is a new sitting for banking purposes,
         // even though the id never changed under the sampler.
         if (song.videoId != currentId ||
-            song.isVideoTabOrigin != (currentSong?.isVideoTabOrigin == true)
+            song.isVideoTabOrigin != (currentSong?.isVideoTabOrigin == true) ||
+            converted != currentConverted
         ) {
+            if (song.videoId == currentId && converted && !currentConverted) {
+                // "Audio only" converted this very play to listening.
+                // The watched time already spent counts toward the half,
+                // so the sitting carries over whole rather than being
+                // discarded like a Video sitting normally is — and a
+                // track already past halfway earns its save on this
+                // tick, at conversion, not half a track later.
+                sessionMs += (nowMs - lastSampleAt).coerceIn(0L, MAX_STEP_MS)
+                sessionMs += takePendingWatched(song.videoId)
+                lastSampleAt = nowMs
+                currentSong = song
+                currentConverted = true
+                if (unbounded) {
+                    currentDurationUnbounded = true
+                } else if (durationMs > 0) {
+                    currentDurationUnbounded = false
+                    currentDurationMs = durationMs
+                }
+                publishProgress()
+                return saveCandidate()
+            }
+            // Every other identity change banks or discards the old
+            // sitting on its own terms: a converted sitting banks like
+            // listening (it was, watched time included), an unconverted
+            // Video sitting is discarded, and going back to watching a
+            // converted track stops the rule from there.
             commitSession()
             currentId = song.videoId
             currentSong = song
-            sessionMs = 0L
+            currentConverted = converted
+            // A converted sitting redeems the watched credit held for
+            // this track (the watch-pause-convert path); any other
+            // sitting either keeps it against a later conversion of
+            // the same track or lets it expire — playback moving to
+            // another track, or this track arriving from Search/Home,
+            // where watched time must never bank toward a save.
+            val redeemed = if (converted) takePendingWatched(song.videoId) else 0L
+            if (!converted && (!song.isVideoTabOrigin || song.videoId != pendingWatchedId)) {
+                pendingWatchedId = null
+                pendingWatchedMs = 0L
+            }
+            sessionMs = redeemed
             lastSampleAt = nowMs
             currentDurationUnbounded = unbounded
             currentDurationMs = durationMs.takeIf { it > 0 } ?: song.durationMillis()
             publishProgress()
-            return null
+            // Redeemed watched time can already be past halfway: that
+            // save is conversion's, on this first tick back. A plain
+            // converted Up-next row has spent nothing yet.
+            return if (redeemed > 0L) saveCandidate() else null
         }
         val step = (nowMs - lastSampleAt).coerceIn(0L, MAX_STEP_MS)
         lastSampleAt = nowMs
@@ -218,11 +322,65 @@ internal class AutoSaveSession(
         return saveCandidate()
     }
 
+    /**
+     * The listener just tapped "Audio only" for [song]. Returns the
+     * song if conversion itself earns the save — already past halfway
+     * with watched time counting, within the length rule — whether
+     * the track is playing under the sampler or paused with its
+     * watched time held as pending credit. A paused conversion does
+     * not consume the credit: the resumed sitting redeems it as
+     * usual, and the download door deduplicates the second ask.
+     */
+    fun convertNow(song: Song, durationMs: Long, unbounded: Boolean, nowMs: Long): Song? {
+        if (!song.isVideoTabOrigin || song.localUri != null) return null
+        if (currentId == song.videoId) {
+            if (currentConverted) return saveCandidate()
+            if (currentSong?.isVideoTabOrigin != true) return null
+            // Playing: convert the sitting in place. No step is added
+            // for the tap itself; the next sampler tick measures from
+            // here, so no phantom listening is invented.
+            currentSong = song
+            currentConverted = true
+            sessionMs += takePendingWatched(song.videoId)
+            lastSampleAt = nowMs
+            if (unbounded) {
+                currentDurationUnbounded = true
+            } else if (durationMs > 0) {
+                currentDurationUnbounded = false
+                currentDurationMs = durationMs
+            }
+            publishProgress()
+            return saveCandidate()
+        }
+        if (currentId != null) return null
+        // Paused or stopped: judge totals plus the pending watched
+        // credit, without spending either.
+        if (unbounded) return null
+        val length = durationMs.takeIf { it > 0 }
+            ?: song.durationMillis().takeIf { it > 0 }
+            ?: durations[song.videoId]
+            ?: return null
+        if (length <= 0 || length > AUTO_SAVE_MAX_DURATION_MS) return null
+        val pending = if (pendingWatchedId == song.videoId) pendingWatchedMs else 0L
+        val heard = (totals[song.videoId] ?: 0L) + min(pending, length)
+        return if (heard >= length / 2) song else null
+    }
+
+    /** The watched credit held for [videoId], spent. */
+    private fun takePendingWatched(videoId: String): Long {
+        if (pendingWatchedId != videoId) return 0L
+        val held = pendingWatchedMs
+        pendingWatchedId = null
+        pendingWatchedMs = 0L
+        return held
+    }
+
     /** Playback stopped or paused: bank whatever this sitting amounted to. */
     fun onStopped() {
         commitSession()
         currentId = null
         currentSong = null
+        currentConverted = false
         currentDurationUnbounded = false
         sessionMs = 0L
         progress = null
@@ -247,7 +405,9 @@ internal class AutoSaveSession(
     private fun publishProgress() {
         val song = currentSong
         val id = currentId
-        if (song == null || id == null || song.localUri != null || song.isVideoTabOrigin) {
+        if (song == null || id == null || song.localUri != null ||
+            (song.isVideoTabOrigin && !currentConverted)
+        ) {
             progress = null
             return
         }
@@ -271,10 +431,20 @@ internal class AutoSaveSession(
     private fun commitSession() {
         val id = currentId ?: return
         if (sessionMs <= 0L) return
-        // Video-tab listening is not banked (see [AutoSave]): the
-        // sitting is discarded, totals and durations untouched.
-        if (currentSong?.isVideoTabOrigin == true) return
         val length = currentDurationMs.takeIf { it > 0 } ?: durations[id] ?: 0L
+        // Video-tab watching is not banked (see [AutoSave]): totals
+        // and durations stay untouched, and the sitting is held only
+        // as pending credit against this track's conversion to
+        // listening — a pause must not spend the watched time Bani
+        // said counts. A sitting converted to listening banks whole,
+        // watched time included, exactly as it counted toward the half.
+        if (currentSong?.isVideoTabOrigin == true && !currentConverted) {
+            val watched = if (length > 0) min(sessionMs, length) else sessionMs
+            val held = if (pendingWatchedId == id) pendingWatchedMs else 0L
+            pendingWatchedId = id
+            pendingWatchedMs = if (length > 0) min(held + watched, length) else held + watched
+            return
+        }
         val contribution = if (length > 0) min(sessionMs, length) else sessionMs
         totals[id] = (totals[id] ?: 0L) + contribution
         if (length > 0) durations[id] = length
@@ -288,9 +458,10 @@ internal class AutoSaveSession(
         // The listener's own files are already saved in every sense that
         // matters here.
         if (song.localUri != null) return null
-        // Watched on the Video tab: never a candidate, however much of
-        // it was heard there or banked from elsewhere before.
-        if (song.isVideoTabOrigin) return null
+        // Watched on the Video tab and never converted: not a
+        // candidate, however much of it was heard there or banked from
+        // elsewhere before. Converted to listening, it is ordinary.
+        if (song.isVideoTabOrigin && !currentConverted) return null
         // Too long, or no end at all: never a candidate. The download
         // button stays theirs to tap for it.
         if (lengthExcluded()) return null

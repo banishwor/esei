@@ -13,6 +13,7 @@ import androidx.media3.datasource.TransferListener
 import com.music.bitchord.data.TrackLog
 import com.music.bitchord.data.listentogether.ListenTogether
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.isVideoTabOrigin
 import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,11 +99,26 @@ object MusicOnlyPlayback {
      * "Audio only" on the watch page: picture off for this watch queue,
      * latched so the next Up-next row does not turn it back on. Tapping
      * a video to watch again ([enterWatchContext]) is the way back.
+     * This is also the conversion to listening: from here the queue is
+     * heard in the music player, so the auto-save rule starts applying
+     * to it — see [isListenOnlyConverted].
      */
     fun audioOnlyFromWatch(videoId: String?) = decide {
         watchContext.update { it.audioOnly() }
         if (videoId != null) overrides.update { it.hide(videoId) }
     }
+
+    /**
+     * Whether [song] is a Video-tab play the listener has converted to
+     * listening with "Audio only": still a watch-queue row by origin,
+     * but heard in the music player with the picture latched off for
+     * the whole queue, Up-next rows included. This is the one state in
+     * which a Video-origin play may auto-save; watching alone never
+     * does. Tapping a video to watch again, or a non-watch track,
+     * ends it with the latch itself.
+     */
+    fun isListenOnlyConverted(song: Song): Boolean =
+        song.isVideoTabOrigin && song.isVideoWatchRow && watchContext.value.hidePicture
 
     /** Playback became [song]: the flag follows the queue's marker. */
     fun onCurrentSong(song: Song?) = decide {
