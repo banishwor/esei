@@ -36,7 +36,10 @@ time of writing).
    presentation row, plus "Play video version / Play audio version"
    recording swap).
 5. **Feed shelves, in order:** Most searched → Listen again →
-   From your subscriptions (mixed, newest first, signed-in only) →
+   From your subscriptions (mixed round-robin by per-channel rank,
+   signed-in only; not strict cross-channel newest-first — the model
+   has no per-video dates to sort by, so a channel's newest ranks
+   first within its own row only) →
    New Manipuri songs → New Hindi songs → New English songs.
    Hindi/English defaults are fill-only: they show while personal
    shelves are thin and drop away as personal shelves grow. Manipuri
@@ -107,8 +110,13 @@ Removing the tab cleanly means reverting the Video-related parts of:
 - `shared/.../data/model/Models.kt`, `SearchHistoryEntity.kt` —
   video flags / count fields.
 - `sharedUi/.../ui/icons/BitChordIcons.kt` — Video tab icon.
-- Strings: `video_*` keys in `app/src/main/res/values/strings.xml`
-  and locale files; keep locale parity (English-fill gaps).
+- Strings: tab-owned `video_*` keys in
+  `app/src/main/res/values/strings.xml` and locale files; keep locale
+  parity (English-fill gaps). Not every `video_*` key is tab-owned:
+  classic-player resources such as `video_mode` predate the tab
+  (present at `pre-video-tab` 7011dde0, still used by the Playback
+  mode control in SettingsSheet) and must be preserved — reference-
+  check each key and locale before removing any of them.
 
 ## Three ways to omit/remove
 
@@ -116,8 +124,14 @@ Removing the tab cleanly means reverting the Video-related parts of:
    Classic Esei returns; history/settings are kept, turning it back
    on restores everything.
 2. **Code removal:** delete owned files above, unwire hooks, restore
-   Radio as a bottom tab (or keep the Explore card), remove `video_*`
-   strings, run full unit tests. Expected effort: one careful slice.
+   Radio as a bottom tab (or keep the Explore card), and remove only
+   the tab-owned strings — never a blanket `video_*` wildcard, which
+   would also delete classic/shared resources such as `video_mode`
+   and break the classic build this guide promises to preserve.
+   Reference-check each key and locale, then verify with a compile
+   in a disposable branch plus full unit tests (unit tests alone do
+   not prove the classic build still links its resources). Expected
+   effort: one careful slice.
 3. **Hard reset:** git tag `pre-video-tab` (commit `7011dde0`) is the
    mark point before any Video tab addition: v1.11.2/code 48 plus the
    song-menu presentation fix. Reverting main to this tag removes the
