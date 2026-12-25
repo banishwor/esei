@@ -81,7 +81,6 @@ import coil3.compose.AsyncImage
 import com.music.bitchord.R
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.sharedui.resources.Res
-import com.music.bitchord.sharedui.resources.up_next
 import com.music.bitchord.sharedui.resources.video_quality
 import com.music.bitchord.sharedui.resources.video_quality_auto
 import com.music.bitchord.ui.components.PAGE_GUTTER
@@ -147,6 +146,8 @@ fun VideoWatchScreen(
     onMore: (Song) -> Unit,
     onUpNextClick: (Int) -> Unit,
     onUpNextLongPress: ((Song) -> Unit)? = null,
+    autoplayEnabled: Boolean,
+    onToggleAutoplay: () -> Unit,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
@@ -356,25 +357,12 @@ fun VideoWatchScreen(
                             }
                         }
                     }
-                    if (upNext.isNotEmpty()) {
-                        item(key = "up-next-header") {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(top = 18.dp, bottom = 10.dp),
-                            ) {
-                                Text(
-                                    text = sharedStringResource(Res.string.up_next),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = upNext.size.toString(),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                    item(key = "up-next-header") {
+                        WatchUpNextHeader(
+                            count = upNext.size,
+                            autoplayEnabled = autoplayEnabled,
+                            onToggleAutoplay = onToggleAutoplay,
+                        )
                     }
                     itemsIndexed(
                         upNext,
