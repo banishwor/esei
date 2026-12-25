@@ -111,11 +111,15 @@ object VideoFeed {
     }
 
     /**
-     * The watch page's queue: every feed card in shelf order, so Up
-     * next is what the feed showed after the tapped card, and AutoPlay
-     * carries on with related videos past the end. Cards are already
-     * deduped across shelves by [assemble]; the tapped card's index is
-     * where playback starts. Null when the card is not in the feed.
+     * The watch page's queue: every feed card in shelf order, with one
+     * polish reordering — after the tapped card, uploads from the same
+     * channel/artist come first (stable within each group), so Up next
+     * and AutoPlay continue with the channel the viewer chose before
+     * the rest of the feed. Cards before the tapped one keep feed
+     * order, so Previous still walks back through what the feed
+     * showed. Cards are already deduped across shelves by [assemble];
+     * the tapped card's index is where playback starts. Null when the
+     * card is not in the feed.
      */
     fun watchQueue(shelves: List<HomeShelf>, tappedVideoId: String): Pair<List<Song>, Int>? {
         val songs = shelves.flatMap { shelf ->
@@ -126,6 +130,7 @@ object VideoFeed {
                         title = item.title,
                         artist = item.subtitle,
                         thumbnailUrl = item.thumbnailUrl,
+                        durationText = item.durationText,
                         // The card's own type, never assumed: a row the
                         // feed could not confirm as a video must not
                         // become one by being queued from here.
@@ -141,8 +146,32 @@ object VideoFeed {
             }
         }
         val index = songs.indexOfFirst { it.videoId == tappedVideoId }
-        return if (index < 0) null else songs to index
+        if (index < 0) return null
+        // Same channel first after the tapped card. The queue itself
+        // is reordered, not just the list on screen, so the Up-next
+        // rows, their tap targets and AutoPlay's next track all agree.
+        // A blank credit matches nothing — unknown channels must not
+        // cluster at the top as if they were one channel.
+        val channel = channelKey(songs[index].artist)
+        if (channel.isEmpty()) return songs to index
+        val after = songs.drop(index + 1)
+        val (sameChannel, rest) = after.partition { channelKey(it.artist) == channel }
+        if (sameChannel.isEmpty()) return songs to index
+        return (songs.take(index + 1) + sameChannel + rest) to index
     }
+
+    /**
+     * The channel a credit names, for same-channel grouping: case and
+     * spacing folded, YouTube's auto-generated " - Topic" suffix and
+     * any " • …" tail (views, date) dropped, so "Sana - Topic" and
+     * "sana" group together.
+     */
+    private fun channelKey(artist: String): String =
+        artist.substringBefore(" •")
+            .trim()
+            .lowercase()
+            .removeSuffix(" - topic")
+            .trim()
 
     private fun shelf(title: String, songs: List<Song>, limit: Int): HomeShelf? {
         val items = songs.filter(::isPlayableHere).take(limit).map { song ->
@@ -156,6 +185,7 @@ object VideoFeed {
                 // filtered to confirmed videos before this point, and a
                 // card must not claim more than its source knew.
                 isVideo = song.isVideo,
+                durationText = song.durationText,
             )
         }
         return if (items.isEmpty()) null

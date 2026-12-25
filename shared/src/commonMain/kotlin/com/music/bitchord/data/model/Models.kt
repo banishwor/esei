@@ -602,6 +602,9 @@ data class ShelfItem(
      * picture the player can show. Drawn as a 16:9 card, as the web player does.
      */
     val isVideo: Boolean = false,
+    /** Stated length ("3:30") where the source row knew it, for the
+     * duration chip on video cards and Up-next rows. Null states nothing. */
+    val durationText: String? = null,
 )
 
 /**
