@@ -891,20 +891,29 @@ private fun WatchControlsOverlay(
                     1f to Color.Black.copy(alpha = 0.65f),
                 ),
             )
-            .padding(
-                start = 12.dp,
-                end = 12.dp,
-                // Clear of the status bar the video now runs under.
-                top = 8.dp + if (fullscreen) {
-                    0.dp
-                } else {
-                    WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                },
-                bottom = 8.dp,
-            ),
+            // No padding on this Box: padding it asymmetrically
+            // (status-bar inset on top, 8dp below) moved its centre
+            // below the picture's true centre, so the transport row
+            // sat off the buffering spinner's centre line on Bani's
+            // phone. The top and bottom rows carry their own
+            // padding instead; the centre row then centres on the
+            // picture itself, exactly where the spinner rides, in
+            // portrait, landscape and fullscreen alike.
     ) {
         Row(
-            modifier = Modifier.align(Alignment.TopStart).fillMaxWidth(),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    // Clear of the status bar the video now runs under.
+                    top = 8.dp + if (fullscreen) {
+                        0.dp
+                    } else {
+                        WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                    },
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Back on the video itself, semi-transparent, hiding with
@@ -997,7 +1006,10 @@ private fun WatchControlsOverlay(
         }
 
         Row(
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
