@@ -4937,7 +4937,14 @@ private fun BitChordApp(
                                 // [TopBarDownloadButton], which decides that for
                                 // itself rather than being told. Not on the page it
                                 // opens, where it would only lead back to itself.
-                                if (route != AppRoute.Downloads) {
+                                // Not in the Video tab either: its title+search
+                                // row rides up into the bar's band (see
+                                // VIDEO_TITLE_LIFT), so a download button here
+                                // would sit on top of the search button.
+                                if (route != AppRoute.Downloads &&
+                                    !(videoTabEnabled && selectedTab == TAB_VIDEO &&
+                                        route == null && detail == null)
+                                ) {
                                     TopBarDownloadButton(onClick = { navigator.push(AppRoute.Downloads) })
                                 }
                                 // Not on a release page, whose pill already carries
