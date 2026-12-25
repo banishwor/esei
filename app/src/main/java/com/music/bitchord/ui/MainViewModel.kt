@@ -1956,9 +1956,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val mostSearched = SearchHistory.mostSearched(20)
         val recent = runCatching { ListeningStats.recentTracks(VideoFeed.RECENT_FETCH) }
             .getOrDefault(emptyList())
-        var defaults = videoSearch(VideoFeed.defaultQuery(LocalDate.now().toString()))
+        val today = LocalDate.now().toString()
+        // Manipuri first, as Bani ordered; Hindi/English fill
+        // defaults after, and only while the personal shelves
+        // are thin — a grown feed never pays for searches whose
+        // shelves would drop. Each seed's backup widens the
+        // wording under the same last-month window when thin.
+        var defaults = videoSearch(VideoFeed.defaultQuery(today))
         if (VideoFeed.isThin(defaults)) {
-            defaults = defaults + videoSearch(VideoFeed.backupQuery(LocalDate.now().toString()))
+            defaults = defaults + videoSearch(VideoFeed.backupQuery(today))
+        }
+        var hindiDefaults = emptyList<Song>()
+        var englishDefaults = emptyList<Song>()
+        if (VideoFeed.fillDefaultsStand(mostSearched, recent)) {
+            hindiDefaults = videoSearch(VideoFeed.hindiQuery(today))
+            if (VideoFeed.isThin(hindiDefaults)) {
+                hindiDefaults = hindiDefaults + videoSearch(VideoFeed.hindiBackupQuery(today))
+            }
+            englishDefaults = videoSearch(VideoFeed.englishQuery(today))
+            if (VideoFeed.isThin(englishDefaults)) {
+                englishDefaults = englishDefaults + videoSearch(VideoFeed.englishBackupQuery(today))
+            }
+        }
+        // Signed-in only; signed out the row is hidden, not empty.
+        val subscriptions = if (_signedIn.value) {
+            YtMusicRepository.subscriptionUploads().getOrDefault(emptyList())
+        } else {
+            emptyList()
         }
         val shelves = VideoFeed.assemble(
             mostSearched = mostSearched,
@@ -1967,6 +1991,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             mostSearchedTitle = text(R.string.video_shelf_most_searched),
             recentTitle = text(R.string.shelf_listen_again),
             defaultTitle = text(R.string.video_shelf_new_manipuri),
+            subscriptions = subscriptions,
+            subscriptionsTitle = text(R.string.video_shelf_subscriptions),
+            hindiDefaults = hindiDefaults,
+            hindiTitle = text(R.string.video_shelf_new_hindi),
+            englishDefaults = englishDefaults,
+            englishTitle = text(R.string.video_shelf_new_english),
         )
         _video.value = if (shelves.isEmpty()) {
             UiState.Error(text(R.string.nothing_to_explore))

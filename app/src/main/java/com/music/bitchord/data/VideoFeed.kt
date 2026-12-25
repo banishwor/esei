@@ -37,6 +37,32 @@ object VideoFeed {
      */
     const val BACKUP_QUERY = "Manipuri song"
 
+    /**
+     * Fill defaults under the Manipuri shelf, so a fresh install's
+     * Video tab does not look empty. Same rules as Manipuri —
+     * Videos filter, last month, song length — and the same
+     * thin-answer backup widening the wording, never the date.
+     * "New … Song" seeds ask for this month's uploads in so many
+     * words; the plain backup catches what the "New" wording
+     * misses. Manipuri always stands first and longest: these
+     * two drop as soon as the personal shelves can fill the page
+     * (see [PERSONAL_FILL_LIMIT]).
+     */
+    const val HINDI_QUERY = "New Hindi Song"
+    const val HINDI_BACKUP_QUERY = "Hindi Song"
+    const val ENGLISH_QUERY = "New English Song"
+    const val ENGLISH_BACKUP_QUERY = "English Song"
+
+    /**
+     * Personal cards (most-searched + listen-again) at or above
+     * which the Hindi/English fill defaults drop. Below it they
+     * fill the page; the Manipuri shelf stays either way.
+     */
+    const val PERSONAL_FILL_LIMIT = 10
+
+    /** Cards on the subscriptions shelf. */
+    const val SUBSCRIPTIONS_LIMIT = 20
+
     /** Fewer playable defaults than this and the backup query is asked too. */
     const val THIN_DEFAULT = 5
 
@@ -70,6 +96,58 @@ object VideoFeed {
 
     /** The backup seed under the same last-month window; see [BACKUP_QUERY]. */
     fun backupQuery(today: String): String = lastMonthQuery(BACKUP_QUERY, today)
+
+    /** Fill-default seeds under the same last-month window. */
+    fun hindiQuery(today: String): String = lastMonthQuery(HINDI_QUERY, today)
+    fun hindiBackupQuery(today: String): String = lastMonthQuery(HINDI_BACKUP_QUERY, today)
+    fun englishQuery(today: String): String = lastMonthQuery(ENGLISH_QUERY, today)
+    fun englishBackupQuery(today: String): String = lastMonthQuery(ENGLISH_BACKUP_QUERY, today)
+
+    /**
+     * How many personal cards [assemble] would stand: the count
+     * the fill-only rule reads, asked before fetching so a grown
+     * feed never pays for Hindi/English searches it will drop.
+     */
+    fun personalCount(mostSearched: List<SearchHistoryEntity>, recent: List<Song>): Int =
+        confirmedVideos(
+            mostSearched
+                .filter { it.entityType == EntityType.TRACK && !it.id.startsWith("q:") }
+                .mapNotNull { it.toSong() },
+        ).take(MOST_SEARCHED_LIMIT).size +
+            confirmedVideos(recent).take(RECENT_LIMIT).size
+
+    /** Whether the Hindi/English fill defaults stand for this feed. */
+    fun fillDefaultsStand(mostSearched: List<SearchHistoryEntity>, recent: List<Song>): Boolean =
+        personalCount(mostSearched, recent) < PERSONAL_FILL_LIMIT
+
+    /**
+     * One mixed subscriptions row from each subscribed channel's
+     * uploads, newest first per channel (the order the uploads
+     * playlist answers in). No date rides on a [Song], so across
+     * channels the merge is round-robin by rank: every channel's
+     * newest, then every channel's next — no channel floods the
+     * row and the freshest upload of each stands first. Video
+     * rows only, Shorts out, repeats keep their first copy. No
+     * ten-minute cap: these are channels the user chose.
+     */
+    fun subscriptionSongs(channels: List<List<Song>>): List<Song> {
+        val perChannel = channels.map { playableVideos(it).distinctBy { song -> song.videoId } }
+        val out = mutableListOf<Song>()
+        var rank = 0
+        while (out.size < SUBSCRIPTIONS_LIMIT) {
+            var added = false
+            for (uploads in perChannel) {
+                uploads.getOrNull(rank)?.let {
+                    out += it
+                    added = true
+                    if (out.size >= SUBSCRIPTIONS_LIMIT) break
+                }
+            }
+            if (!added) break
+            rank++
+        }
+        return out.distinctBy { it.videoId }
+    }
 
     private fun lastMonthQuery(seed: String, today: String): String {
         val (year, month, day) = today.split("-").map { it.toInt() }
@@ -119,7 +197,17 @@ object VideoFeed {
         mostSearchedTitle: String,
         recentTitle: String,
         defaultTitle: String,
+        subscriptions: List<List<Song>> = emptyList(),
+        subscriptionsTitle: String = "",
+        hindiDefaults: List<Song> = emptyList(),
+        hindiTitle: String = "",
+        englishDefaults: List<Song> = emptyList(),
+        englishTitle: String = "",
     ): List<HomeShelf> {
+        // Fill-only: Hindi/English stand only while the personal
+        // shelves are thin. Manipuri stands regardless, first
+        // among the defaults and longest.
+        val fill = fillDefaultsStand(mostSearched, recent)
         val shelves = listOfNotNull(
             shelf(
                 mostSearchedTitle,
@@ -131,7 +219,14 @@ object VideoFeed {
                 MOST_SEARCHED_LIMIT,
             ),
             shelf(recentTitle, confirmedVideos(recent), RECENT_LIMIT),
+            // The user's own channels, above every default shelf.
+            if (subscriptionsTitle.isBlank()) null
+            else shelf(subscriptionsTitle, subscriptionSongs(subscriptions), SUBSCRIPTIONS_LIMIT),
             shelf(defaultTitle, defaultVideos(defaults), DEFAULT_LIMIT),
+            if (!fill || hindiTitle.isBlank()) null
+            else shelf(hindiTitle, defaultVideos(hindiDefaults), DEFAULT_LIMIT),
+            if (!fill || englishTitle.isBlank()) null
+            else shelf(englishTitle, defaultVideos(englishDefaults), DEFAULT_LIMIT),
         )
         // Shorts and non-videos are filtered before this call (see
         // playableVideos and shelf), personal shelves are already first,

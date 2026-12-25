@@ -1307,6 +1307,9 @@
     <string name="video">Video</string>
     <string name="video_shelf_most_searched">Mest sökta</string>
     <string name="video_shelf_new_manipuri">Nya manipuri-låtar</string>
+    <string name="video_shelf_new_hindi">New Hindi songs</string>
+    <string name="video_shelf_new_english">New English songs</string>
+    <string name="video_shelf_subscriptions">From your subscriptions</string>
     <string name="more_from_channel">Mer från %1$s</string>
     <string name="automix_overview">Automix-översikt</string>
     <string name="episodes">Avsnitt</string>

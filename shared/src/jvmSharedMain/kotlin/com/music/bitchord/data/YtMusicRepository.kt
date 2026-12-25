@@ -1220,6 +1220,41 @@ object YtMusicRepository {
         InnertubeParser.parseLibraryItems(Innertube.browse(LIBRARY_PLAYLISTS))
     }
 
+    /**
+     * Each subscribed channel's newest uploads, one list per
+     * channel, newest first — the Video tab's subscriptions
+     * shelf source. There is no subscriptions feed in the music
+     * client, so this reads what there is natively: the
+     * account's subscribed channels (the Library Subscriptions
+     * feed), then each channel's uploads playlist (`UU…`, the
+     * channel id with its prefix swapped), which answers newest
+     * first. Bounded: the first [MAX_SUBSCRIPTION_CHANNELS]
+     * channels, first page each, asked in parallel; a channel
+     * that fails or has no uploads contributes nothing rather
+     * than failing the shelf. Signed-in only — the caller asks
+     * only then, and signed out the library feed answers empty
+     * anyway.
+     */
+    suspend fun subscriptionUploads(): Result<List<List<Song>>> = call("subscriptions:uploads") {
+        val channels = libraryItemsPaged("FEmusic_library_corpus_artists")
+            .mapNotNull { it.browseId }
+            .filter { it.startsWith("UC") }
+            .distinct()
+            .take(MAX_SUBSCRIPTION_CHANNELS)
+        coroutineScope {
+            channels.map { channelId ->
+                async {
+                    runCatching {
+                        browseSongs("VLUU" + channelId.drop(2)).getOrNull()?.songs.orEmpty()
+                    }.getOrDefault(emptyList())
+                }
+            }.awaitAll()
+        }.filter { it.isNotEmpty() }
+    }
+
+    /** Channels the subscriptions shelf reads; bounds the fan-out. */
+    const val MAX_SUBSCRIPTION_CHANNELS = 15
+
     /** Creates a playlist, optionally seeded with [videoIds]; returns its id. */
     suspend fun createPlaylist(
         title: String,
