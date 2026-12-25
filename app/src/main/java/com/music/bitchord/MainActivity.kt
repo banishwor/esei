@@ -4979,6 +4979,14 @@ private fun BitChordApp(
                     // expands back to the watch page (no requeue, no
                     // seek, same position); close stops playback and
                     // dismisses the window for that sitting.
+                    // The window only appears in an active watch
+                    // context, so it auto-showing while the feed is
+                    // browsed pauses nothing by itself — a converted
+                    // queue gets no PiP and keeps counting. Tapping
+                    // it (expand, or its play/pause) is deliberate
+                    // watching and goes through enterWatchContext,
+                    // which pauses auto-save until "Listen only";
+                    // close ends the sitting without converting.
                     val returnSong = player.song?.takeIf {
                         videoTabEnabled && selectedTab == TAB_VIDEO && !showWatchPage &&
                             route == null && detail == null &&
@@ -5007,6 +5015,7 @@ private fun BitChordApp(
                                 onClickLabel = pipLabel,
                             ) {
                                 watchPipDismissedId = null
+                                MusicOnlyPlayback.enterWatchContext(returnSong.videoId)
                                 showWatchPage = true
                             },
                     ) {
@@ -5044,7 +5053,12 @@ private fun BitChordApp(
                                     .size(38.dp)
                                     .clip(CircleShape)
                                     .background(Color.Black.copy(alpha = 0.45f))
-                                    .clickable(role = Role.Button) { togglePlayPause() },
+                                    .clickable(role = Role.Button) {
+                                        MusicOnlyPlayback.enterWatchContext(
+                                            returnSong.videoId,
+                                        )
+                                        togglePlayPause()
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(

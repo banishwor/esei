@@ -94,7 +94,8 @@ object MusicOnlyPlayback {
 
     /**
      * The listener deliberately opened a video to watch — a feed,
-     * search or channel tap into the watch page: picture on, mode
+     * search or channel tap into the watch page, or a tap on the
+     * in-app PiP window: picture on, mode
      * untouched, and any "Listen only" conversion ends here, so
      * auto-save pauses from this deliberate watch until "Listen
      * only" resumes it. Merely browsing the Video tab never calls
