@@ -20,6 +20,7 @@
     <string name="back">뒤로</string>
     <string name="settings">설정</string>
     <string name="search">검색</string>
+    <string name="search_videos">동영상 검색</string>
     <string name="clear_search">검색 지우기</string>
     <string name="library">라이브러리</string>
     <string name="radio">라디오</string>

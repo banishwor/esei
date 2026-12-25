@@ -19,6 +19,7 @@
     <string name="back">返回</string>
     <string name="settings">设置</string>
     <string name="search">搜索</string>
+    <string name="search_videos">搜索视频</string>
     <string name="clear_search">清除搜索</string>
     <string name="library">资料库</string>
     <string name="radio">电台</string>

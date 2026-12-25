@@ -304,6 +304,28 @@ class VideoFeedTest {
     }
 
     @Test
+    fun searchResultsAreStrictlyVideosWithVideoOrigin() {
+        val results = VideoFeed.searchResults(
+            listOf(
+                song("video1"),
+                song("catalogue", isVideo = false),
+                song("short", duration = "0:45"),
+                song("podcast", isPodcast = true),
+                song("video1"),
+                song("video2", duration = null),
+            ),
+        )
+        // Audio-only, Short and podcast rows drop even though the
+        // Videos filter was asked; repeats keep the first copy; a
+        // stated video with no duration still stands.
+        assertEquals(listOf("video1", "video2"), results.map { it.videoId })
+        // Video origin on every row: playing from video search must
+        // never auto-save or bank listening.
+        assertTrue(results.all { it.playbackSourceType == PlaybackSourceType.VIDEO })
+        assertTrue(results.all { it.isVideoTabOrigin })
+    }
+
+    @Test
     fun defaultQueryIsLastMonth() {
         assertEquals("Manipur Song after:2026-11-24", VideoFeed.defaultQuery("2026-12-24"))
         assertEquals("Manipur Song after:2025-12-28", VideoFeed.defaultQuery("2026-01-31"))

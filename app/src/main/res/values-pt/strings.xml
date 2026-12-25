@@ -22,6 +22,7 @@
     <string name="back">Voltar</string>
     <string name="settings">Configurações</string>
     <string name="search">Pesquisar</string>
+    <string name="search_videos">Pesquisar vídeos</string>
     <string name="clear_search">Limpar pesquisa</string>
     <string name="library">Biblioteca</string>
     <string name="radio">Rádio</string>

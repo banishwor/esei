@@ -3,16 +3,24 @@ package com.music.bitchord.ui.screens
 import com.music.bitchord.sharedui.resources.*
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.music.bitchord.data.model.HomeShelf
@@ -40,6 +48,13 @@ fun VideoScreen(
     isPlaying: Boolean,
     onItemClick: (ShelfItem, String) -> Unit,
     onItemLongPress: ((ShelfItem) -> Unit)? = null,
+    /**
+     * The Video tab's own search entry, at the head of the feed.
+     * Null where the surface has no video search page to open; the
+     * main Search tab is a different, music-first page and is never
+     * what this opens.
+     */
+    onSearchClick: (() -> Unit)? = null,
     onRetry: () -> Unit,
     refreshing: Boolean,
     onRefresh: () -> Unit,
@@ -59,19 +74,35 @@ fun VideoScreen(
             contentPadding = contentPadding,
         ) {
             item(key = "title") {
-                Text(
-                    text = stringResource(Res.string.video),
-                    style = MaterialTheme.typography.displayLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    // Explore's exact spacing, so the heading stays put
-                    // when switching between the tabs that carry one.
-                    modifier = Modifier.padding(
-                        start = PAGE_GUTTER,
-                        end = PAGE_GUTTER,
-                        top = 8.dp,
-                        bottom = 14.dp,
-                    ),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // Explore's exact spacing, so the heading stays put
+                        // when switching between the tabs that carry one.
+                        .padding(
+                            start = PAGE_GUTTER,
+                            end = PAGE_GUTTER,
+                            top = 8.dp,
+                            bottom = 14.dp,
+                        ),
+                ) {
+                    Text(
+                        text = stringResource(Res.string.video),
+                        style = MaterialTheme.typography.displayLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    if (onSearchClick != null) {
+                        Spacer(Modifier.weight(1f))
+                        IconButton(onClick = onSearchClick) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = stringResource(Res.string.search),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                    }
+                }
             }
             when (state) {
                 UiState.Loading -> feedSkeleton()

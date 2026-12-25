@@ -228,6 +228,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val channelShelf: StateFlow<ChannelShelf?> = _channelShelf.asStateFlow()
     private var channelShelfJob: Job? = null
 
+    /**
+     * The Video tab's own search page: the last query asked there and
+     * its video-only rows, or null before anything is asked. Kept
+     * apart from the main Search tab's state entirely — that tab
+     * stays music-first, and a video search records no history and
+     * bumps no search count, so it cannot skew the feed's personal
+     * shelves.
+     */
+    data class VideoSearch(
+        val query: String,
+        val songs: List<Song> = emptyList(),
+        val loading: Boolean = false,
+        val failed: Boolean = false,
+    )
+
+    private val _videoSearch = MutableStateFlow<VideoSearch?>(null)
+    val videoSearch: StateFlow<VideoSearch?> = _videoSearch.asStateFlow()
+    private var videoSearchJob: Job? = null
+
     private val _selectedMoodGenre = MutableStateFlow<MoodGenre?>(null)
     val selectedMoodGenre: StateFlow<MoodGenre?> = _selectedMoodGenre.asStateFlow()
 
@@ -1987,6 +2006,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _channelShelf.value = ChannelShelf(channel = channel, songs = songs)
             }
         }
+    }
+
+    /**
+     * Search from inside the Video tab: one Videos-filter search,
+     * kept strictly to video rows by [VideoFeed.searchResults], each
+     * stamped with the Video origin so a tap opens the watch page
+     * with no auto-save and no listening bank. Nothing is recorded —
+     * no history entry, no count — so the main Search tab and the
+     * feed's most-searched shelf never hear about it. A newer query
+     * cancels the older fetch, and only the fetch still wanted may
+     * land. A failed search says so, unlike a shelf, because here
+     * the search is the whole page.
+     */
+    fun searchVideos(rawQuery: String) {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return
+        _videoSearch.value = VideoSearch(query = query, loading = true)
+        videoSearchJob?.cancel()
+        videoSearchJob = viewModelScope.launch {
+            val answer = YtMusicRepository.search(query, SearchFilter.VIDEOS)
+            if (_videoSearch.value?.query != query) return@launch
+            _videoSearch.value = answer.fold(
+                onSuccess = { results ->
+                    VideoSearch(
+                        query = query,
+                        songs = VideoFeed.searchResults(
+                            results.filterIsInstance<SearchResult.Track>().map { it.song },
+                        ),
+                    )
+                },
+                onFailure = { VideoSearch(query = query, failed = true) },
+            )
+        }
+    }
+
+    /** Leaving the Video search page; its answer goes with it. */
+    fun clearVideoSearch() {
+        videoSearchJob?.cancel()
+        _videoSearch.value = null
     }
 
     /** One seed search's video rows; a failure is an empty shelf, not a dead feed. */

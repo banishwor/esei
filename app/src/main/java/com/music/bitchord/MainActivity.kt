@@ -390,6 +390,7 @@ import com.music.bitchord.data.settings.LocalMusicSort
 import com.music.bitchord.ui.screens.HomeScreen
 import com.music.bitchord.ui.screens.MixesScreen
 import com.music.bitchord.ui.screens.VideoScreen
+import com.music.bitchord.ui.screens.VideoSearchScreen
 import com.music.bitchord.ui.screens.VideoWatchScreen
 import com.music.bitchord.data.VideoFeed
 import com.music.bitchord.playback.isVideoWatchRow
@@ -629,6 +630,10 @@ private fun BitChordApp(
     // tap) does not end the watch context: the picture keeps playing in
     // the mini player, and tapping that returns here.
     var showWatchPage by rememberSaveable { mutableStateOf(false) }
+    // The Video tab's own search page, pushed over the feed from its
+    // header. Separate from the main Search tab, which stays
+    // music-first; leaving it drops its answer with it.
+    var showVideoSearch by rememberSaveable { mutableStateOf(false) }
     // The watch page full screen: the same surface grown to the whole
     // window, so the tab chrome (top bar, nav/mini-player bars) stands
     // down while it is up. Only ever true on the watch page itself.
@@ -1021,6 +1026,7 @@ private fun BitChordApp(
     val mixesState by viewModel.mixes.collectAsStateWithLifecycle()
     val videoState by viewModel.video.collectAsStateWithLifecycle()
     val channelShelf by viewModel.channelShelf.collectAsStateWithLifecycle()
+    val videoSearch by viewModel.videoSearch.collectAsStateWithLifecycle()
     val selectedMoodGenre by viewModel.selectedMoodGenre.collectAsStateWithLifecycle()
     val moodGenreShelves by viewModel.moodGenreShelves.collectAsStateWithLifecycle()
     val libraryState by viewModel.library.collectAsStateWithLifecycle()
@@ -3090,7 +3096,8 @@ private fun BitChordApp(
     // minimizes the app. The gesture and the bar's back button both come here,
     // so they can never disagree about what is on top.
     val canGoBack = navigator.entries.isNotEmpty() || detailStack.isNotEmpty() ||
-        selectedMoodGenre != null || showRadioPage || showWatchPage || selectedTab != TAB_HOME
+        selectedMoodGenre != null || showRadioPage || showWatchPage || showVideoSearch ||
+        selectedTab != TAB_HOME
     val goBack: () -> Unit = {
         if (!navigator.pop()) {
             when {
@@ -3101,6 +3108,10 @@ private fun BitChordApp(
                 // Leaving the watch page keeps the picture playing in
                 // the mini player; only the page goes.
                 showWatchPage -> showWatchPage = false
+                showVideoSearch -> {
+                    showVideoSearch = false
+                    viewModel.clearVideoSearch()
+                }
                 showRadioPage -> showRadioPage = false
                 !viewModel.closeMoodGenre() -> selectedTab = TAB_HOME
             }
@@ -4260,6 +4271,38 @@ private fun BitChordApp(
                                             PaddingValues(bottom = 140.dp)
                                         },
                                     )
+                                } else if (showVideoSearch) {
+                                    // The Video tab's own search: video-only
+                                    // rows, a tap opens the watch page with
+                                    // the rest as Up next. Rows carry the
+                                    // Video origin, so nothing here
+                                    // auto-saves; the main Search tab and
+                                    // its history are untouched.
+                                    VideoSearchScreen(
+                                        search = videoSearch,
+                                        onSubmit = viewModel::searchVideos,
+                                        onBack = {
+                                            showVideoSearch = false
+                                            viewModel.clearVideoSearch()
+                                        },
+                                        onResultClick = { index ->
+                                            videoSearch?.let { search ->
+                                                MusicOnlyPlayback.enterWatchContext()
+                                                showWatchPage = true
+                                                playFrom(
+                                                    search.songs,
+                                                    index,
+                                                    QueueSource(
+                                                        search.query,
+                                                        PlaybackSourceType.VIDEO,
+                                                        MusicOnlyPlayback.WATCH_SOURCE_ID,
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        onMore = openSongMenu,
+                                        contentPadding = listPadding,
+                                    )
                                 } else VideoScreen(
                                     state = videoState,
                                     listState = videoListState,
@@ -4300,6 +4343,7 @@ private fun BitChordApp(
                                         }
                                     },
                                     onItemLongPress = onShelfLongPress,
+                                    onSearchClick = { showVideoSearch = true },
                                     onRetry = viewModel::loadVideo,
                                     refreshing = MainViewModel.Feed.VIDEO in refreshing,
                                     onRefresh = { viewModel.refresh(MainViewModel.Feed.VIDEO) },
