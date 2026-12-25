@@ -78,18 +78,18 @@ fun VideoScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        // Explore's exact spacing, so the heading stays put
-                        // when switching between the tabs that carry one.
+                        // Compact, YouTube-style: one slim title+search
+                        // row, no large heading pushing the feed down.
                         .padding(
                             start = PAGE_GUTTER,
                             end = PAGE_GUTTER,
-                            top = 8.dp,
-                            bottom = 14.dp,
+                            top = 2.dp,
+                            bottom = 8.dp,
                         ),
                 ) {
                     Text(
                         text = stringResource(Res.string.video),
-                        style = MaterialTheme.typography.displayLarge,
+                        style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     if (onSearchClick != null) {
