@@ -115,6 +115,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -638,8 +640,10 @@ private fun BitChordApp(
     // the mini player, and tapping that returns here.
     var showWatchPage by rememberSaveable { mutableStateOf(false) }
     // The in-app PiP window's close button: stops playback and
-    // dismisses the window for that video. Expanding, or a new
-    // video, brings it back; nothing else clears it.
+    // dismisses the window for that sitting only. Expanding it, or
+    // explicitly opening a video again (feed, video search, channel
+    // shelf, Up next), clears the dismissal, so replaying the same
+    // video later gets its PiP back instead of losing it for good.
     var watchPipDismissedId by rememberSaveable { mutableStateOf<String?>(null) }
     // The Video tab's own search page, pushed over the feed from its
     // header. Separate from the main Search tab, which stays
@@ -4303,6 +4307,7 @@ private fun BitChordApp(
                                         },
                                         onMore = openSongMenu,
                                         onUpNextClick = { offset ->
+                                            watchPipDismissedId = null
                                             controller?.let { c ->
                                                 c.seekTo(player.queueIndex + 1 + offset, 0L)
                                                 c.play()
@@ -4346,6 +4351,7 @@ private fun BitChordApp(
                                         channelShelfLoading = channelShelf?.loading == true,
                                         onChannelShelfClick = { index ->
                                             channelShelf?.let { shelf ->
+                                                watchPipDismissedId = null
                                                 MusicOnlyPlayback.enterWatchContext(
                                                     shelf.songs.getOrNull(index)?.videoId,
                                                 )
@@ -4403,6 +4409,7 @@ private fun BitChordApp(
                                                 // Return from watch restores
                                                 // query + scroll, no keyboard.
                                                 videoSearchFresh = false
+                                                watchPipDismissedId = null
                                                 MusicOnlyPlayback.enterWatchContext(
                                                     search.songs.getOrNull(index)?.videoId,
                                                 )
@@ -4440,6 +4447,7 @@ private fun BitChordApp(
                                             shelves?.let { VideoFeed.watchQueue(it, videoId) }
                                         }
                                         if (watch != null) {
+                                            watchPipDismissedId = null
                                             MusicOnlyPlayback.enterWatchContext(item.videoId)
                                             showWatchPage = true
                                             playFrom(
@@ -4970,7 +4978,7 @@ private fun BitChordApp(
                     // auto-advance to a video not in the feed. Tap
                     // expands back to the watch page (no requeue, no
                     // seek, same position); close stops playback and
-                    // dismisses the window for that video.
+                    // dismisses the window for that sitting.
                     val returnSong = player.song?.takeIf {
                         videoTabEnabled && selectedTab == TAB_VIDEO && !showWatchPage &&
                             route == null && detail == null &&
@@ -4978,6 +4986,8 @@ private fun BitChordApp(
                             it.isVideoWatchRow && MusicOnlyPlayback.watchContextActive() &&
                             it.videoId != watchPipDismissedId
                     }
+                    val pipLabel = stringResource(R.string.now_playing) +
+                        (returnSong?.let { ": ${it.title}" } ?: "")
                     if (returnSong != null) Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Color.Black,
@@ -4988,7 +4998,14 @@ private fun BitChordApp(
                             .padding(bottom = 148.dp, end = 12.dp)
                             .width(192.dp)
                             .aspectRatio(16f / 9f)
-                            .clickable(role = Role.Button) {
+                            // TalkBack names the window and its expand
+                            // action; play/pause and close inside keep
+                            // their own labels.
+                            .semantics { contentDescription = pipLabel }
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = pipLabel,
+                            ) {
                                 watchPipDismissedId = null
                                 showWatchPage = true
                             },
