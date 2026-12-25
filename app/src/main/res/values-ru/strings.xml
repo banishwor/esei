@@ -30,6 +30,8 @@
     <string name="video_shelf_new_manipuri">Новые песни манипури</string>
     <string name="home">Главная</string>
     <string name="play">Играть</string>
+    <string name="show_video_controls">Показать элементы управления</string>
+    <string name="hide_video_controls">Скрыть элементы управления</string>
     <string name="explore">Обзор</string>
     <string name="listen_now">Слушать сейчас</string>
     <string name="downloads">Загрузки</string>

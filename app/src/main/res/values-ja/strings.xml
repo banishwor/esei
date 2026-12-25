@@ -27,6 +27,8 @@
     <string name="video_shelf_new_manipuri">新しいマニプール曲</string>
     <string name="home">ホーム</string>
     <string name="play">再生</string>
+    <string name="show_video_controls">コントロールを表示</string>
+    <string name="hide_video_controls">コントロールを非表示</string>
     <string name="explore">見つける</string>
     <string name="listen_now">今すぐ聴く</string>
     <string name="downloads">ダウンロード</string>

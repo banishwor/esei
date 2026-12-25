@@ -27,6 +27,8 @@
     <string name="video_shelf_new_manipuri">最新曼尼普尔歌曲</string>
     <string name="home">首页</string>
     <string name="play">播放</string>
+    <string name="show_video_controls">显示控件</string>
+    <string name="hide_video_controls">隐藏控件</string>
     <string name="explore">探索</string>
     <string name="listen_now">立即收听</string>
     <string name="downloads">下载内容</string>
