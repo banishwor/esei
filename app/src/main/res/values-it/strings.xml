@@ -21,6 +21,7 @@
     <string name="back">Indietro</string>
     <string name="settings">Impostazioni</string>
     <string name="search">Cerca</string>
+    <string name="search_videos">Cerca video</string>
     <string name="clear_search">Cancella ricerca</string>
     <string name="library">Libreria</string>
     <string name="radio">Radio</string>

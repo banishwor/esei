@@ -206,6 +206,25 @@ object VideoFeed {
             .map { it.copy(playbackSourceType = PlaybackSourceType.VIDEO) }
     }
 
+    /** Rows on the Video tab's own search page; one page of results. */
+    const val SEARCH_LIMIT = 30
+
+    /**
+     * The Video tab's own search results, from a Videos-filter search:
+     * strictly video rows — an audio-only row the backend slipped in
+     * drops rather than opening a watch page with nothing to watch —
+     * no Shorts or podcasts, repeats keep their first copy, and every
+     * row carries the Video origin, so playing from here never
+     * auto-saves and never banks listening, exactly as from the feed.
+     * Searching here records nothing: the music search history and
+     * its counts are the main Search tab's, untouched by this page.
+     */
+    fun searchResults(results: List<Song>, limit: Int = SEARCH_LIMIT): List<Song> =
+        playableVideos(results)
+            .distinctBy { it.videoId }
+            .take(limit)
+            .map { it.copy(playbackSourceType = PlaybackSourceType.VIDEO) }
+
     /**
      * The channel a credit names, for same-channel grouping: case and
      * spacing folded, YouTube's auto-generated " - Topic" suffix and

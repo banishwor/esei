@@ -19,6 +19,7 @@
     <string name="back">戻る</string>
     <string name="settings">設定</string>
     <string name="search">検索</string>
+    <string name="search_videos">動画を検索</string>
     <string name="clear_search">検索をクリア</string>
     <string name="library">ライブラリ</string>
     <string name="radio">ラジオ</string>
