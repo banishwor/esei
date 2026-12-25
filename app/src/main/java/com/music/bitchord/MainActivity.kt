@@ -1273,7 +1273,8 @@ private fun BitChordApp(
     // converted to listening with "Listen only" keeps counting
     // toward auto-save while the feed is browsed. Only deliberately
     // opening a video to watch (the feed/search/channel taps below,
-    // via enterWatchContext) pauses it, until "Listen only" again.
+    // via enterWatchContext) pauses it, until "Listen only" again —
+    // or closing the PiP window, which converts the same way.
     val queueUndo by QueueScreenUndo.notice.collectAsStateWithLifecycle()
     // A music video's picture follows this controller's clock — see [MusicVideoEngine].
     DisposableEffect(controller) {
@@ -4977,16 +4978,22 @@ private fun BitChordApp(
                     // small window bottom-right — including after
                     // auto-advance to a video not in the feed. Tap
                     // expands back to the watch page (no requeue, no
-                    // seek, same position); close stops playback and
-                    // dismisses the window for that sitting.
+                    // seek, same position); close pauses playback,
+                    // dismisses the window for that sitting, and
+                    // converts the queue to listening (below).
                     // The window only appears in an active watch
                     // context, so it auto-showing while the feed is
                     // browsed pauses nothing by itself — a converted
                     // queue gets no PiP and keeps counting. Tapping
                     // it (expand, or its play/pause) is deliberate
                     // watching and goes through enterWatchContext,
-                    // which pauses auto-save until "Listen only";
-                    // close ends the sitting without converting.
+                    // which pauses auto-save until "Listen only".
+                    // Close resumes the counting too: it converts
+                    // the queue to the music place exactly as
+                    // "Listen only" does — watched time counts, a
+                    // track already past halfway saves at the
+                    // close — and the mini player returns here,
+                    // paused, to resume listening from.
                     val returnSong = player.song?.takeIf {
                         videoTabEnabled && selectedTab == TAB_VIDEO && !showWatchPage &&
                             route == null && detail == null &&
@@ -5082,8 +5089,22 @@ private fun BitChordApp(
                                     .clip(CircleShape)
                                     .background(Color.Black.copy(alpha = 0.45f))
                                     .clickable(role = Role.Button) {
-                                        controller?.pause()
+                                        // Convert before pausing, so the
+                                        // sitting banks as listening —
+                                        // watched time included — and
+                                        // the conversion trigger can
+                                        // save a track already past
+                                        // halfway at the close itself.
+                                        MusicOnlyPlayback.closeWatchPip(
+                                            returnSong.videoId,
+                                        )
+                                        AutoSave.onListenOnlyConversion(
+                                            context,
+                                            returnSong,
+                                            player.durationMs,
+                                        )
                                         watchPipDismissedId = returnSong.videoId
+                                        controller?.pause()
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {

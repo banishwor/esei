@@ -50,9 +50,10 @@ import kotlin.math.min
  * watched there plus 20% heard from Search cross half and save a track the
  * Video rule says must not be saved by watching. The one way out is the
  * listener's own: "Listen only" — watch page or song menu, one
- * action — converts the watch queue to listening (see [onSample]'s
- * `listenOnlyConverted`), and from that conversion the ordinary
- * rule applies to the queue — watched time
+ * action — or closing the in-app PiP window, converts the watch
+ * queue to listening (see [onSample]'s `listenOnlyConverted`),
+ * and from that conversion the ordinary rule applies to the
+ * queue — watched time
  * already spent on the playing track counts toward its half, so a track
  * converted past halfway is saved at conversion, while watching alone,
  * without converting, still never saves or banks anything.
@@ -62,9 +63,9 @@ import kotlin.math.min
  * nothing — while deliberately opening a video to watch there
  * pauses the rule: the converted sitting banks, watched time
  * after that is held as pending credit, and "Listen only" again
- * resumes and redeems it. With the Video tab switched off the
- * pause logic does nothing at all and the classic rule applies
- * everywhere. The same
+ * — or closing the PiP window — resumes and redeems it. With the
+ * Video tab switched off the pause logic does nothing at all and
+ * the classic rule applies everywhere. The same
  * upload reached from Search or Home is an ordinary candidate, and the
  * manual download button is untouched everywhere. Downloads run on Wi-Fi and mobile data
  * alike, so a track is saved on the connection it crossed the line on; the
@@ -128,7 +129,8 @@ object AutoSave {
     }
 
     /**
-     * "Listen only" was just tapped for [song], watch page or song menu: the
+     * "Listen only" was just tapped for [song] — watch page or song
+     * menu — or its PiP window was just closed: the
      * conversion itself is the trigger, so a track already past
      * halfway — watched time counting — is asked for now, playing or
      * paused, rather than on some later sampler tick.
@@ -333,7 +335,8 @@ internal class AutoSaveSession(
     }
 
     /**
-     * The listener just tapped "Listen only" for [song]. Returns the
+     * The listener just converted [song] to listening — "Listen
+     * only" tapped, or the PiP window closed. Returns the
      * song if conversion itself earns the save — already past halfway
      * with watched time counting, within the length rule — whether
      * the track is playing under the sampler or paused with its
