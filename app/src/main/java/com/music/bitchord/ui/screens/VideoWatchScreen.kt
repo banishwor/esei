@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -32,12 +36,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Button
@@ -62,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -136,6 +143,7 @@ fun VideoWatchScreen(
     onNext: () -> Unit,
     onSeekFraction: (Float) -> Unit,
     onFullscreenChange: (Boolean) -> Unit,
+    onBack: () -> Unit = {},
     onAudioOnly: () -> Unit,
     onMore: (Song) -> Unit,
     onUpNextClick: (Int) -> Unit,
@@ -213,6 +221,21 @@ fun VideoWatchScreen(
                     .width(playerWidth)
                     .height(playerHeight)
                     .background(Color.Black)
+                    // Swipe down minimizes: fullscreen steps back first,
+                    // otherwise the page goes and the picture keeps
+                    // playing (mini player on other tabs).
+                    .pointerInput(fullscreen) {
+                        var dragged = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { dragged = 0f },
+                            onVerticalDrag = { _, amount -> dragged += amount },
+                            onDragEnd = {
+                                if (dragged > 140f) {
+                                    if (fullscreen) exitFullscreen() else onBack()
+                                }
+                            },
+                        )
+                    }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -258,6 +281,10 @@ fun VideoWatchScreen(
                                 onSeekFraction(fraction)
                             },
                             onOpenQuality = { touches++; showQuality = true },
+                            onBack = {
+                                touches++
+                                if (fullscreen) exitFullscreen() else onBack()
+                            },
                             onToggleFullscreen = {
                                 if (fullscreen) exitFullscreen() else enterFullscreen()
                             },
@@ -307,29 +334,14 @@ fun VideoWatchScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                                // One control layer only: transport lives
+                                // on the picture. Under the title just the
+                                // song-first action and the overflow.
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     modifier = Modifier.padding(top = 6.dp),
                                 ) {
-                                    IconButton(onClick = onPlayPause) {
-                                        Icon(
-                                            imageVector = if (isPlaying) {
-                                                Icons.Rounded.Pause
-                                            } else {
-                                                Icons.Rounded.PlayArrow
-                                            },
-                                            contentDescription = playPauseLabel,
-                                            tint = MaterialTheme.colorScheme.onBackground,
-                                        )
-                                    }
-                                    IconButton(onClick = onNext, enabled = hasNext) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.SkipNext,
-                                            contentDescription = stringResource(R.string.widget_next),
-                                            tint = MaterialTheme.colorScheme.onBackground,
-                                        )
-                                    }
                                     Spacer(Modifier.weight(1f))
                                     Button(onClick = onAudioOnly) {
                                         Text(stringResource(R.string.audio_only))
@@ -446,6 +458,7 @@ private fun WatchControlsFade(
  * same overlay inline and full screen, so nothing moves between them
  * but the picture's size.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WatchControlsOverlay(
     song: Song,
@@ -461,6 +474,7 @@ private fun WatchControlsOverlay(
     onNext: () -> Unit,
     onSeekFraction: (Float) -> Unit,
     onOpenQuality: () -> Unit,
+    onBack: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onTouched: () -> Unit,
     onScrubbingChange: (Boolean) -> Unit,
@@ -496,12 +510,40 @@ private fun WatchControlsOverlay(
                     1f to Color.Black.copy(alpha = 0.65f),
                 ),
             )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(
+                start = 12.dp,
+                end = 12.dp,
+                // Clear of the status bar the video now runs under.
+                top = 8.dp + if (fullscreen) {
+                    0.dp
+                } else {
+                    WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                },
+                bottom = 8.dp,
+            ),
     ) {
         Row(
             modifier = Modifier.align(Alignment.TopStart).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Back on the video itself, semi-transparent, hiding with
+            // the rest of the controls — no top bar on this page.
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(role = Role.Button, onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ArrowBack,
+                    contentDescription = stringResource(R.string.back),
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
             if (fullscreen) {
                 Column(Modifier.weight(1f)) {
                     Text(
@@ -596,6 +638,31 @@ private fun WatchControlsOverlay(
                     disabledActiveTrackColor = Color.White.copy(alpha = 0.5f),
                     disabledInactiveTrackColor = Color.White.copy(alpha = 0.25f),
                 ),
+                // Slim YouTube-style seek: thin track, small thumb.
+                thumb = {
+                    Box(
+                        Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(Color.White),
+                    )
+                },
+                track = {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = 0.35f)),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(shownFraction)
+                                .height(3.dp)
+                                .background(Color.White),
+                        )
+                    }
+                },
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 8.dp),
@@ -639,15 +706,26 @@ private fun WatchQualityBox(onClick: () -> Unit) {
     }
     val label = selected?.let(::videoQualityLabel)
         ?: sharedStringResource(Res.string.video_quality_auto)
-    Box(
+    Row(
         modifier = Modifier
-            .height(30.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.Black.copy(alpha = 0.38f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center,
+            .height(32.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(
+                role = Role.Button,
+                onClickLabel = sharedStringResource(Res.string.video_quality),
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        Icon(
+            imageVector = Icons.Rounded.Settings,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.9f),
+            modifier = Modifier.size(16.dp),
+        )
         Text(
             text = label,
             color = Color.White.copy(alpha = 0.85f),

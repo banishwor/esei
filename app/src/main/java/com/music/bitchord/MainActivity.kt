@@ -2626,9 +2626,15 @@ private fun BitChordApp(
     // under the status bar inset, and that inset varies by device and by window,
     // so a fixed number only ever lines up on the one device it was picked on.
     // See [topBarContentPadding].
+    // Polish: inside the Video tab while a watch video plays there is
+    // no mini player — the picture is already here. It returns on any
+    // other tab, where it is the only sign the video is still playing.
+    val onWatchPage = showWatchPage && selectedTab == TAB_VIDEO
+    val hideMiniPlayer = onWatchPage || (selectedTab == TAB_VIDEO &&
+        player.song?.isVideoWatchRow == true && MusicOnlyPlayback.watchContextActive())
     val listPadding = PaddingValues(
         top = topBarContentPadding(),
-        bottom = if (player.song != null) 210.dp else 140.dp,
+        bottom = if (player.song != null && !hideMiniPlayer) 210.dp else 140.dp,
     )
 
     // What colour the page currently under the bars is. The fades either end
@@ -4147,6 +4153,7 @@ private fun BitChordApp(
                                             }
                                         },
                                         onFullscreenChange = { watchFullscreen = it },
+                                        onBack = { showWatchPage = false },
                                         onAudioOnly = {
                                             MusicOnlyPlayback.audioOnlyFromWatch(
                                                 player.song?.videoId,
@@ -4162,10 +4169,14 @@ private fun BitChordApp(
                                             }
                                         },
                                         onUpNextLongPress = openSongMenu,
+                                        // No top bar on the watch page: the
+                                        // video runs up to the status bar.
+                                        // Bottom leaves room for the tab
+                                        // bar only — no mini player here.
                                         contentPadding = if (watchFullscreen) {
                                             PaddingValues(0.dp)
                                         } else {
-                                            listPadding
+                                            PaddingValues(bottom = 140.dp)
                                         },
                                     )
                                 } else VideoScreen(
@@ -4316,7 +4327,7 @@ private fun BitChordApp(
                                 (header * fadeRamp)).coerceIn(0f, 1f)
                         }
                     }
-                    if (!watchFullscreen && (reduceDynamicBlur || !glassActive || !progressiveBlur)) {
+                    if (!watchFullscreen && !(onWatchPage && route == null && detail == null) && (reduceDynamicBlur || !glassActive || !progressiveBlur)) {
                         BottomFadeScrim(
                             pageColor = chromePageColor,
                             modifier = Modifier
@@ -4324,7 +4335,7 @@ private fun BitChordApp(
                                 .rotate(180f)
                                 .graphicsLayer { alpha = topFadeAlpha },
                         )
-                    } else if (!watchFullscreen) {
+                    } else if (!watchFullscreen && !(onWatchPage && route == null && detail == null)) {
                         TopFadeBlur(
                             hazeState = hazeState,
                             pageColor = chromePageColor,
@@ -4334,7 +4345,7 @@ private fun BitChordApp(
                         )
                     }
 
-                    if (!watchFullscreen) FrostedTopBar(
+                    if (!watchFullscreen && !(onWatchPage && route == null && detail == null)) FrostedTopBar(
                         title = when (route) {
                             AppRoute.Spotify -> stringResource(R.string.spotify)
                             AppRoute.Downloads -> stringResource(R.string.downloads)
@@ -4683,7 +4694,7 @@ private fun BitChordApp(
 
                     // Drawn before the bars so their own glass reads on top of it.
                     if (!watchFullscreen) BottomFadeScrim(
-                        withMiniPlayer = player.song != null,
+                        withMiniPlayer = player.song != null && !hideMiniPlayer,
                         // Not the wash: by the foot of the screen the page has finished
                         // easing out of it and into this, so this is what is actually
                         // under the tab bar.
@@ -4769,7 +4780,8 @@ private fun BitChordApp(
                             selectedIndex = selectedTab,
                             onTabSelected = onTabSelected,
                             scrollConnection = navBarScroll,
-                            song = player.song,
+                            // No docked mini player inside Video/watch.
+                            song = if (hideMiniPlayer) null else player.song,
                             isPlaying = player.isPlaying,
                             isLoading = playPauseBusy,
                             animationsActive = !showNowPlaying,
@@ -4802,7 +4814,7 @@ private fun BitChordApp(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         QueueActionNoticeHost(queueNotice)
-                        player.song?.let { song ->
+                        if (!hideMiniPlayer) player.song?.let { song ->
                             MiniPlayer(
                                 song = song,
                                 isPlaying = player.isPlaying,
