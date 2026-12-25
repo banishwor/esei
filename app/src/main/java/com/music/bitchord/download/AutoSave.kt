@@ -55,7 +55,16 @@ import kotlin.math.min
  * rule applies to the queue — watched time
  * already spent on the playing track counts toward its half, so a track
  * converted past halfway is saved at conversion, while watching alone,
- * without converting, still never saves or banks anything. The same
+ * without converting, still never saves or banks anything.
+ * Presentation follows place from there: "Watch video" back in the
+ * music place is the old music-player video style and the rule keeps
+ * applying — browsing the Video tab included, which pauses
+ * nothing — while deliberately opening a video to watch there
+ * pauses the rule: the converted sitting banks, watched time
+ * after that is held as pending credit, and "Listen only" again
+ * resumes and redeems it. With the Video tab switched off the
+ * pause logic does nothing at all and the classic rule applies
+ * everywhere. The same
  * upload reached from Search or Home is an ordinary candidate, and the
  * manual download button is untouched everywhere. Downloads run on Wi-Fi and mobile data
  * alike, so a track is saved on the connection it crossed the line on; the
@@ -282,8 +291,8 @@ internal class AutoSaveSession(
             // Every other identity change banks or discards the old
             // sitting on its own terms: a converted sitting banks like
             // listening (it was, watched time included), an unconverted
-            // Video sitting is discarded, and going back to watching a
-            // converted track stops the rule from there.
+            // Video sitting is discarded, and deliberately opening a
+            // video to watch pauses the rule from there.
             commitSession()
             currentId = song.videoId
             currentSong = song

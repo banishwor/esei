@@ -86,19 +86,70 @@ class PresentationMenuTest {
         assertFalse(context.active)
         // The conversion latch itself: this is what lets the queue
         // count as listening for auto-save from here on.
-        assertTrue(context.hidePicture)
+        assertTrue(context.converted)
         // The next Up-next row must not turn the picture back on,
         // and stays converted to listening with the queue.
         context = context.onCurrent(isWatchRow = true)
         assertFalse(context.active)
-        assertTrue(context.hidePicture)
+        assertTrue(context.converted)
         // Tapping a video to watch again is the way back, and ends
         // the conversion with the latch.
         assertTrue(context.enter().active)
-        assertFalse(context.enter().hidePicture)
+        assertFalse(context.enter().converted)
         // A non-watch track clears the latch.
         val cleared = WatchContext().enter().listenOnly().onCurrent(isWatchRow = false)
         assertTrue(cleared.onCurrent(isWatchRow = true).active)
+    }
+
+    @Test
+    fun `watch video in the music place keeps the conversion`() {
+        // Presentation follows place: converting back to video where
+        // the queue was converted to listening is the old
+        // music-player video style. The per-track picture choice
+        // shows the picture; the conversion latch — and auto-save
+        // with it — is untouched, and the next row is music style
+        // again once the choice is spent.
+        val context = WatchContext().enter().listenOnly()
+        val overrides = PictureOverrides().hide("v").watch("v")
+        assertTrue(overrides.showsPicture("v", musicOnlyActive = true))
+        assertTrue(context.converted)
+        assertFalse(context.active)
+        // The choice is spent when playback moves on; the latch is
+        // what keeps the next row music style (MusicOnlyPlayback
+        // reads it over the mode).
+        assertTrue(context.onCurrent(isWatchRow = true).converted)
+    }
+
+    @Test
+    fun `browsing keeps counting, deliberate watch pauses, listen only resumes`() {
+        // Bani's rule: browsing the Video tab alone pauses nothing —
+        // there is no tab-entry transition, so a converted queue
+        // stays converted (and counting) across Up-next rows while
+        // the feed is browsed.
+        val converted = WatchContext().enter().listenOnly()
+        assertTrue(converted.onCurrent(isWatchRow = true).converted)
+        // Deliberately opening a video to watch is the pause: watch
+        // style again, conversion gone, so the sampler stops seeing
+        // a converted play and banks the converted sitting.
+        val watching = converted.enter()
+        assertTrue(watching.active)
+        assertFalse(watching.converted)
+        // Up-next rows stay in the watch place after that entry.
+        assertTrue(watching.onCurrent(isWatchRow = true).active)
+        // Listen only again resumes the conversion.
+        assertTrue(watching.listenOnly().converted)
+    }
+
+    @Test
+    fun `clearing a picture choice lets the place decide`() {
+        // Deliberately opening a video to watch drops that track's
+        // choice either way, so a Listen only hide cannot leave the
+        // watch page pictureless and a Watch video keep cannot
+        // outlive the deliberate entry.
+        val clearedHide = PictureOverrides().hide("v").clear("v")
+        assertTrue(clearedHide.showsPicture("v", musicOnlyActive = false))
+        val clearedWatch = PictureOverrides().watch("v").clear("v")
+        assertFalse(clearedWatch.showsPicture("v", musicOnlyActive = true))
     }
 
     @Test

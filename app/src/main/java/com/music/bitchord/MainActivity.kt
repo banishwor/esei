@@ -1254,6 +1254,11 @@ private fun BitChordApp(
     }
     val controller = rememberMediaController()
     val player = rememberPlayerState(controller)
+    // Browsing the Video tab alone changes nothing here: a queue
+    // converted to listening with "Listen only" keeps counting
+    // toward auto-save while the feed is browsed. Only deliberately
+    // opening a video to watch (the feed/search/channel taps below,
+    // via enterWatchContext) pauses it, until "Listen only" again.
     val queueUndo by QueueScreenUndo.notice.collectAsStateWithLifecycle()
     // A music video's picture follows this controller's clock — see [MusicVideoEngine].
     DisposableEffect(controller) {
@@ -4330,7 +4335,9 @@ private fun BitChordApp(
                                         channelShelfLoading = channelShelf?.loading == true,
                                         onChannelShelfClick = { index ->
                                             channelShelf?.let { shelf ->
-                                                MusicOnlyPlayback.enterWatchContext()
+                                                MusicOnlyPlayback.enterWatchContext(
+                                                    shelf.songs.getOrNull(index)?.videoId,
+                                                )
                                                 playFrom(
                                                     shelf.songs,
                                                     index,
@@ -4385,7 +4392,9 @@ private fun BitChordApp(
                                                 // Return from watch restores
                                                 // query + scroll, no keyboard.
                                                 videoSearchFresh = false
-                                                MusicOnlyPlayback.enterWatchContext()
+                                                MusicOnlyPlayback.enterWatchContext(
+                                                    search.songs.getOrNull(index)?.videoId,
+                                                )
                                                 showWatchPage = true
                                                 playFrom(
                                                     search.songs,
@@ -4420,7 +4429,7 @@ private fun BitChordApp(
                                             shelves?.let { VideoFeed.watchQueue(it, videoId) }
                                         }
                                         if (watch != null) {
-                                            MusicOnlyPlayback.enterWatchContext()
+                                            MusicOnlyPlayback.enterWatchContext(item.videoId)
                                             showWatchPage = true
                                             playFrom(
                                                 watch.first,

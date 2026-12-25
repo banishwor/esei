@@ -8063,8 +8063,14 @@ class PlaybackService : MediaLibraryService() {
                             // "Listen only" converted this watch queue to
                             // listening: the auto-save rule starts there,
                             // watched time counting toward the half.
+                            // Browsing the Video tab keeps it counting;
+                            // only deliberately opening a video to
+                            // watch pauses it. With the Video tab off
+                            // the pause logic does nothing and the
+                            // classic rule applies everywhere.
                             listenOnlyConverted =
-                                MusicOnlyPlayback.isListenOnlyConverted(it),
+                                MusicOnlyPlayback.isListenOnlyConverted(it) ||
+                                    !AppSettings.videoTabEnabled.value,
                         )
                     }
                     // Only two primitive preference values. Queue JSON is

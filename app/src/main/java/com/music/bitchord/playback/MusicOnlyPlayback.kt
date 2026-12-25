@@ -92,17 +92,32 @@ object MusicOnlyPlayback {
     /** Live watch-context read, for Compose and the mini player. */
     fun watchContextActive(): Boolean = decisions >= 0 && watchContext.value.active
 
-    /** The listener opened a video to watch: picture on, mode untouched. */
-    fun enterWatchContext() = decide { watchContext.update { it.enter() } }
+    /**
+     * The listener deliberately opened a video to watch — a feed,
+     * search or channel tap into the watch page: picture on, mode
+     * untouched, and any "Listen only" conversion ends here, so
+     * auto-save pauses from this deliberate watch until "Listen
+     * only" resumes it. Merely browsing the Video tab never calls
+     * this and never pauses a converted queue. The tapped track's
+     * per-track picture choice is dropped, so a "Listen only" hide
+     * on that same track cannot leave the watch page pictureless.
+     */
+    fun enterWatchContext(videoId: String? = null) = decide {
+        watchContext.update { it.enter() }
+        if (videoId != null) overrides.update { it.clear(videoId) }
+    }
 
     /**
-     * "Listen only" from the watch page or the song menu: picture
-     * off for this watch queue,
-     * latched so the next Up-next row does not turn it back on. Tapping
-     * a video to watch again ([enterWatchContext]) is the way back.
-     * This is also the conversion to listening: from here the queue is
-     * heard in the music player, so the auto-save rule starts applying
-     * to it — see [isListenOnlyConverted].
+     * "Listen only" from the watch page or the song menu: the queue
+     * moves to the music place — picture off by default for the whole
+     * watch queue, latched so the next Up-next row does not turn it
+     * back on. This is also the conversion to listening: from here
+     * the queue is heard in the music player, so the auto-save rule
+     * starts applying to it — see [isListenOnlyConverted]. Watching
+     * the picture again from the music place ([watchFromMenu]) does
+     * not undo it, and neither does browsing the Video tab;
+     * deliberately tapping a video to watch there
+     * ([enterWatchContext]) is the way back to the watch place.
      */
     fun listenOnlyFromWatch(videoId: String?) = decide {
         watchContext.update { it.listenOnly() }
@@ -112,14 +127,17 @@ object MusicOnlyPlayback {
     /**
      * Whether [song] is a Video-tab play the listener has converted to
      * listening with "Listen only": still a watch-queue row by origin,
-     * but heard in the music player with the picture latched off for
-     * the whole queue, Up-next rows included. This is the one state in
-     * which a Video-origin play may auto-save; watching alone never
-     * does. Tapping a video to watch again, or a non-watch track,
-     * ends it with the latch itself.
+     * but in the music place, Up-next rows included. This is the one
+     * state in which a Video-origin play may auto-save; watching in
+     * the Video tab never does. The picture may still show for the
+     * playing track — "Watch video" in the music place is the old
+     * music-player video style, and auto-save continues through it.
+     * Browsing the Video tab keeps the conversion (and the
+     * counting); deliberately tapping a video to watch there, or a
+     * non-watch track, ends it.
      */
     fun isListenOnlyConverted(song: Song): Boolean =
-        song.isVideoTabOrigin && song.isVideoWatchRow && watchContext.value.hidePicture
+        song.isVideoTabOrigin && song.isVideoWatchRow && watchContext.value.converted
 
     /** Playback became [song]: the flag follows the queue's marker. */
     fun onCurrentSong(song: Song?) = decide {
@@ -168,11 +186,12 @@ object MusicOnlyPlayback {
     fun showsPicture(videoId: String): Boolean {
         // [decisions] is read only so that Compose re-asks when it moves.
         if (decisions < 0) return false
-        // Listen only hides the picture for the whole
-        // watch queue, in Video mode too; an explicit Watch video for
-        // this track still wins over it.
+        // A converted queue keeps the picture off by default, in
+        // Video mode too; an explicit Watch video for this track —
+        // the music place's own video style — still wins over it,
+        // without ending the conversion.
         if (videoId in overrides.value.kept) return true
-        if (watchContext.value.hidePicture) return false
+        if (watchContext.value.converted) return false
         return overrides.value.showsPicture(videoId, musicOnlyActive = isActive())
     }
 
@@ -208,14 +227,16 @@ object MusicOnlyPlayback {
     fun watch(videoId: String) = keep(videoId)
 
     /**
-     * "Watch video" from the song menu for the playing [song]. On a
-     * converted Video-tab play this is going back to watching, so it
-     * ends the conversion with the latch — auto-save stops there,
-     * exactly as tapping a video to watch again does. Any other play
-     * is the plain per-track picture choice it always was.
+     * "Watch video" from the song menu for the playing [song].
+     * Presentation follows place: in the music place this is the old
+     * music-player video style for this track, and on a converted
+     * Video-tab play the conversion — and auto-save with it —
+     * continues untouched. Only deliberately opening a video to
+     * watch in the Video tab pauses auto-save; browsing it does
+     * not. Any other play is the plain per-track picture choice
+     * it always was.
      */
     fun watchFromMenu(song: Song) {
-        if (isListenOnlyConverted(song)) enterWatchContext()
         watch(song.videoId)
     }
 
@@ -308,23 +329,33 @@ val Song.isVideoWatchRow: Boolean
 
 /**
  * The watch context as a pure state machine, so its edges are testable
- * without a player: entering is the listener tapping a video to watch;
- * the flag then follows the queue marker across Up-next rows and page
- * exits; Listen only (or flipping the global mode) latches it off for
- * this watch queue so the next row cannot turn the picture back on;
- * a non-watch track clears the latch, and tapping to watch again
- * always re-enters.
+ * without a player: entering is the listener tapping a video to watch
+ * in the Video tab; the flag then follows the queue marker across
+ * Up-next rows and page exits; Listen only moves the queue to the
+ * music place and latches the conversion for it, so the next row
+ * stays music style and auto-save keeps applying — even if the
+ * playing track's picture is switched back on there. Browsing the
+ * Video tab leaves a converted queue counting; deliberately
+ * opening a video to watch there pauses auto-save. Flipping the
+ * global mode latches the context off
+ * without converting; a non-watch track clears every latch, and
+ * tapping to watch again always re-enters.
  */
 data class WatchContext(
     val active: Boolean = false,
     val suppressed: Boolean = false,
-    /** Listen only was picked: hide the picture for this watch queue. */
-    val hidePicture: Boolean = false,
+    /**
+     * Listen only was picked: this watch queue is in the music place,
+     * picture off by default and auto-save applying — browsing the
+     * Video tab included — until a video is deliberately opened to
+     * watch or playback leaves the queue.
+     */
+    val converted: Boolean = false,
 ) {
     fun enter(): WatchContext = WatchContext(active = true)
 
     fun listenOnly(): WatchContext =
-        WatchContext(active = false, suppressed = true, hidePicture = true)
+        WatchContext(active = false, suppressed = true, converted = true)
 
     /** The global Audio/Video mode was flipped by hand: it wins. */
     fun modeChanged(): WatchContext = WatchContext(active = false, suppressed = true)
@@ -358,6 +389,10 @@ data class PictureOverrides(
 
     /** Drop the "show" choice for [videoId], leaving the mode to decide. */
     fun letGo(videoId: String): PictureOverrides = copy(kept = kept - videoId)
+
+    /** Drop either choice for [videoId]: the place it is in decides. */
+    fun clear(videoId: String): PictureOverrides =
+        copy(kept = kept - videoId, hidden = hidden - videoId)
 
     /** Keep only [videoId]'s choice; every other track's is spent. */
     fun only(videoId: String?): PictureOverrides = PictureOverrides(
