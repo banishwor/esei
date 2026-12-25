@@ -27,6 +27,8 @@
     <string name="video_shelf_new_manipuri">Lagu Manipuri baru</string>
     <string name="home">Beranda</string>
     <string name="play">Putar</string>
+    <string name="show_video_controls">Tampilkan kontrol</string>
+    <string name="hide_video_controls">Sembunyikan kontrol</string>
     <string name="explore">Jelajahi</string>
     <string name="listen_now">Dengarkan Sekarang</string>
     <string name="downloads">Unduhan</string>

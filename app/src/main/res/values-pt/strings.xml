@@ -30,6 +30,8 @@
     <string name="video_shelf_new_manipuri">Novas músicas manipuri</string>
     <string name="home">Início</string>
     <string name="play">Tocar</string>
+    <string name="show_video_controls">Mostrar controles</string>
+    <string name="hide_video_controls">Ocultar controles</string>
     <string name="explore">Explorar</string>
     <string name="listen_now">Ouvir agora</string>
     <string name="downloads">Downloads</string>

@@ -29,6 +29,8 @@
     <string name="video_shelf_new_manipuri">آهنگ‌های جدید مانیپوری</string>
     <string name="home">خانه</string>
     <string name="play">پخش</string>
+    <string name="show_video_controls">نمایش کنترل‌ها</string>
+    <string name="hide_video_controls">پنهان کردن کنترل‌ها</string>
     <string name="explore">کاوش</string>
     <string name="listen_now">اکنون بشنوید</string>
     <string name="downloads">دانلودها</string>

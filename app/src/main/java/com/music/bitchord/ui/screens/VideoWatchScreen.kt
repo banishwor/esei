@@ -1,5 +1,10 @@
 package com.music.bitchord.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.media.AudioManager
+import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -7,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -36,7 +42,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.MoreVert
@@ -45,6 +54,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -58,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,8 +81,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,6 +110,15 @@ import org.jetbrains.compose.resources.stringResource as sharedStringResource
 
 /** How long the controls stay over a playing video untouched. */
 private const val WATCH_CONTROLS_IDLE_MS = 3_500L
+
+/** One double-tap step, either way. Repeated double taps stack. */
+private const val WATCH_DOUBLE_TAP_SEEK_MS = 10_000L
+
+/** How long the seek flash / brightness-volume HUD lingers. */
+private const val WATCH_GESTURE_HUD_MS = 800L
+
+/** Which MX-style adjustment a vertical drag is making. */
+private enum class WatchGestureKind { BRIGHTNESS, VOLUME }
 
 /**
  * Phase 1C: the watch page, pushed over the Video tab.
@@ -140,6 +165,7 @@ fun VideoWatchScreen(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onSeekFraction: (Float) -> Unit,
+    onSeekByMs: (Long) -> Unit = {},
     onFullscreenChange: (Boolean) -> Unit,
     onBack: () -> Unit = {},
     onAudioOnly: () -> Unit,
@@ -160,14 +186,107 @@ fun VideoWatchScreen(
     // The still stands in only until this video's first frame lands.
     var rendered by remember(song?.videoId) { mutableStateOf(false) }
     var controlsShown by remember { mutableStateOf(true) }
+    // Spoken name of the picture's semantic toggle, following state
+    // like Play/Pause above.
+    val controlsToggleLabel = stringResource(
+        if (controlsShown) R.string.hide_video_controls else R.string.show_video_controls,
+    )
     // Bumped by every touch on the controls, so the idle timer starts over.
     var touches by remember { mutableIntStateOf(0) }
     var showQuality by remember { mutableStateOf(false) }
     // A finger held on the seek bar, even perfectly still, keeps the
     // controls up: the idle timer only runs once the scrub ends.
     var scrubbing by remember { mutableStateOf(false) }
+    // Double-tap seek flash: signed seconds stacked across rapid
+    // double taps, cleared once it has lingered untouched.
+    var seekFlashSeconds by remember { mutableIntStateOf(0) }
+    var seekFlashNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(seekFlashNonce) {
+        if (seekFlashNonce > 0) {
+            delay(WATCH_GESTURE_HUD_MS)
+            seekFlashSeconds = 0
+        }
+    }
+    // MX-style vertical drags: left side brightness, right side
+    // volume. The HUD shows the level while the finger moves and
+    // lingers briefly after it lifts.
+    var gestureKind by remember { mutableStateOf<WatchGestureKind?>(null) }
+    var gestureFraction by remember { mutableFloatStateOf(0f) }
+    var gestureNonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(gestureNonce) {
+        if (gestureNonce > 0) {
+            delay(WATCH_GESTURE_HUD_MS)
+            gestureKind = null
+        }
+    }
+    val context = LocalContext.current
+    val activity = remember(context) { context as? Activity }
+    // The window brightness override this page found, restored on the
+    // way out so a dimmed video does not dim the whole app after it.
+    val originalBrightness = remember(activity) {
+        activity?.window?.attributes?.screenBrightness ?: -1f
+    }
+    DisposableEffect(activity) {
+        onDispose {
+            activity?.window?.let { window ->
+                window.attributes = window.attributes.apply {
+                    screenBrightness = originalBrightness
+                }
+            }
+        }
+    }
+    fun currentBrightness(): Float {
+        val override = activity?.window?.attributes?.screenBrightness ?: -1f
+        if (override >= 0f) return override
+        // No override yet: start from the system level so the first
+        // swipe moves from what is on screen, not from a guess.
+        val system = runCatching {
+            Settings.System.getInt(
+                context.contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS,
+            ) / 255f
+        }.getOrDefault(0.5f)
+        return system.coerceIn(0.01f, 1f)
+    }
+    fun applyBrightness(fraction: Float) {
+        val clamped = fraction.coerceIn(0.01f, 1f)
+        activity?.window?.let { window ->
+            window.attributes = window.attributes.apply {
+                screenBrightness = clamped
+            }
+        }
+        gestureKind = WatchGestureKind.BRIGHTNESS
+        gestureFraction = clamped
+    }
+    fun currentVolume(): Float {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return 0f
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+    }
+    fun applyVolume(fraction: Float) {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        // No system volume UI: the HUD on the picture is the feedback.
+        audio.setStreamVolume(
+            AudioManager.STREAM_MUSIC,
+            Math.round(fraction.coerceIn(0f, 1f) * max),
+            0,
+        )
+        gestureKind = WatchGestureKind.VOLUME
+        // Show the stepped level the stream actually landed on.
+        gestureFraction = currentVolume()
+    }
     LaunchedEffect(controlsShown, isPlaying, touches, scrubbing) {
-        if (controlsShown && isPlaying && !scrubbing) {
+        // Touch exploration (TalkBack / switch access) suspends the
+        // idle hide outright: a screen-reader user working through
+        // the controls must not have them vanish mid-focus. Checked
+        // fresh each time the timer would start, so turning TalkBack
+        // on while the page is up takes effect on the next touch.
+        val touchExploration = (context.getSystemService(Context.ACCESSIBILITY_SERVICE)
+            as? AccessibilityManager)?.isTouchExplorationEnabled == true
+        if (controlsShown && isPlaying && !scrubbing && !touchExploration) {
             delay(WATCH_CONTROLS_IDLE_MS)
             controlsShown = false
         }
@@ -221,25 +340,116 @@ fun VideoWatchScreen(
                     .width(playerWidth)
                     .height(playerHeight)
                     .background(Color.Black)
-                    // Swipe down minimizes: fullscreen steps back first,
-                    // otherwise the page goes and the picture keeps
-                    // playing (mini player on other tabs).
+                    // The tap gestures below are invisible to TalkBack
+                    // and switch access, so the picture itself carries
+                    // the same toggle as a semantic action. No
+                    // mergeDescendants: the overlay's own controls
+                    // stay independently reachable, and this node is
+                    // how they come back once auto-hidden.
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = controlsToggleLabel
+                        onClick {
+                            controlsShown = !controlsShown
+                            if (controlsShown) touches++
+                            true
+                        }
+                    }
+                    // MX-style vertical drags: the left side rides the
+                    // window brightness, the right side the music
+                    // volume, a full-height swipe covering the whole
+                    // range. The centre strip keeps swipe-down
+                    // minimize: fullscreen steps back first, otherwise
+                    // the page goes and the picture keeps playing
+                    // (mini player on other tabs).
                     .pointerInput(fullscreen) {
                         var dragged = 0f
+                        var kind: WatchGestureKind? = null
+                        var startFraction = 0f
                         detectVerticalDragGestures(
-                            onDragStart = { dragged = 0f },
-                            onVerticalDrag = { _, amount -> dragged += amount },
-                            onDragEnd = {
-                                if (dragged > 140f) {
-                                    if (fullscreen) exitFullscreen() else onBack()
+                            onDragStart = { offset ->
+                                dragged = 0f
+                                kind = when {
+                                    offset.x < size.width * 0.4f ->
+                                        WatchGestureKind.BRIGHTNESS
+                                    offset.x > size.width * 0.6f ->
+                                        WatchGestureKind.VOLUME
+                                    else -> null
                                 }
+                                startFraction = when (kind) {
+                                    WatchGestureKind.BRIGHTNESS -> currentBrightness()
+                                    WatchGestureKind.VOLUME -> currentVolume()
+                                    null -> 0f
+                                }
+                            },
+                            onVerticalDrag = { change, amount ->
+                                dragged += amount
+                                val active = kind ?: return@detectVerticalDragGestures
+                                change.consume()
+                                val fraction =
+                                    startFraction - dragged / size.height.coerceAtLeast(1)
+                                when (active) {
+                                    WatchGestureKind.BRIGHTNESS ->
+                                        applyBrightness(fraction)
+                                    WatchGestureKind.VOLUME -> applyVolume(fraction)
+                                }
+                            },
+                            onDragEnd = {
+                                if (kind == null) {
+                                    if (dragged > 140f) {
+                                        if (fullscreen) exitFullscreen() else onBack()
+                                    }
+                                } else {
+                                    // Linger, then fade: bump the nonce
+                                    // the HUD timer watches.
+                                    gestureNonce++
+                                }
+                                kind = null
+                            },
+                            onDragCancel = {
+                                if (kind != null) gestureNonce++
+                                kind = null
                             },
                         )
                     }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { controlsShown = !controlsShown },
+                    // Single tap toggles the controls; double tap on
+                    // the left/right third seeks ∓10s (stacking on
+                    // repeats), centre double tap just toggles. The
+                    // overlay's own buttons and seek bar consume
+                    // their touches first, so they never reach here.
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = {
+                                controlsShown = !controlsShown
+                                if (controlsShown) touches++
+                            },
+                            onDoubleTap = { offset ->
+                                val stepMs = when {
+                                    offset.x < size.width / 3f ->
+                                        -WATCH_DOUBLE_TAP_SEEK_MS
+                                    offset.x > size.width * 2f / 3f ->
+                                        WATCH_DOUBLE_TAP_SEEK_MS
+                                    else -> 0L
+                                }
+                                if (stepMs == 0L) {
+                                    controlsShown = !controlsShown
+                                    if (controlsShown) touches++
+                                } else {
+                                    // A fresh direction restarts the
+                                    // stack instead of cancelling out.
+                                    val stepSeconds = (stepMs / 1_000L).toInt()
+                                    seekFlashSeconds =
+                                        if ((seekFlashSeconds < 0) != (stepSeconds < 0)) {
+                                            stepSeconds
+                                        } else {
+                                            seekFlashSeconds + stepSeconds
+                                        }
+                                    seekFlashNonce++
+                                    onSeekByMs(stepMs)
+                                }
+                            },
+                        )
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 if (song != null) {
@@ -296,6 +506,88 @@ fun VideoWatchScreen(
                                 if (!active) touches++
                             },
                         )
+                    }
+
+                    // Double-tap seek flash, on the side tapped.
+                    if (seekFlashSeconds != 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .align(
+                                    if (seekFlashSeconds < 0) {
+                                        Alignment.CenterStart
+                                    } else {
+                                        Alignment.CenterEnd
+                                    },
+                                )
+                                .padding(horizontal = 28.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (seekFlashSeconds < 0) {
+                                    Icons.Rounded.FastRewind
+                                } else {
+                                    Icons.Rounded.FastForward
+                                },
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Text(
+                                text = "${kotlin.math.abs(seekFlashSeconds)}s",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+
+                    // Brightness / volume HUD while an MX drag rides.
+                    gestureKind?.let { kind ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.Black.copy(alpha = 0.55f))
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                        ) {
+                            Icon(
+                                imageVector = when (kind) {
+                                    WatchGestureKind.BRIGHTNESS ->
+                                        Icons.Rounded.BrightnessHigh
+                                    WatchGestureKind.VOLUME ->
+                                        Icons.Rounded.VolumeUp
+                                },
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(26.dp),
+                            )
+                            Box(
+                                Modifier
+                                    .width(120.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(Color.White.copy(alpha = 0.35f)),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(gestureFraction.coerceIn(0f, 1f))
+                                        .height(4.dp)
+                                        .background(Color.White),
+                                )
+                            }
+                            Text(
+                                text = "${(gestureFraction * 100).toInt()}%",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 }
             }

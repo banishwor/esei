@@ -4153,6 +4153,27 @@ private fun BitChordApp(
                                                 }
                                             }
                                         },
+                                        onSeekByMs = { deltaMs ->
+                                            controller?.let { c ->
+                                                // From the live position, so
+                                                // stacked double taps keep
+                                                // stepping; clamped short of
+                                                // the end like the scrubber.
+                                                val duration = c.duration
+                                                val target = c.currentPosition + deltaMs
+                                                c.seekTo(
+                                                    if (duration > 0) {
+                                                        target.coerceIn(
+                                                            0L,
+                                                            (duration - SEEK_END_GUARD_MS)
+                                                                .coerceAtLeast(0L),
+                                                        )
+                                                    } else {
+                                                        target.coerceAtLeast(0L)
+                                                    },
+                                                )
+                                            }
+                                        },
                                         onFullscreenChange = { watchFullscreen = it },
                                         onBack = { showWatchPage = false },
                                         onAudioOnly = {
