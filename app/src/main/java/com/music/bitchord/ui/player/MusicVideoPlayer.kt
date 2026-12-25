@@ -382,8 +382,10 @@ object MusicVideoEngine {
 
     /**
      * Holds the picture at [height] from now on, or lets it choose with null —
-     * the web player's quality box. The playing video reloads at once, at the
-     * moment the audio is at.
+     * the web player's quality box. The playing video switches at the moment
+     * the audio is at, without dropping the picture it already has: the old
+     * stream keeps playing while the new one resolves, so the switch is a
+     * change of sharpness, not a blank, a thumbnail flash and a jump.
      */
     fun setQuality(height: Int?) {
         prefs?.edit()?.apply {
@@ -393,7 +395,7 @@ object MusicVideoEngine {
         val id = loadedId ?: return
         streams.remove(id)
         stepDown.remove(id)
-        load(id)
+        load(id, keepPicture = true)
     }
 
     /** The height asked for: the held one, else what Auto opens at for this connection. */
@@ -531,15 +533,40 @@ object MusicVideoEngine {
         }?.also { ageGated += videoId }
     }
 
-    private fun load(videoId: String) {
-        unload()
+    /**
+     * Loads [videoId]'s picture. With [keepPicture] — a quality switch on the
+     * video already on screen — the old stream is left playing and shown
+     * while the new one resolves, and is only replaced once its replacement
+     * is in hand; a failed resolve then costs nothing but the switch itself.
+     * Any other load drops the old picture first, as before.
+     */
+    private fun load(videoId: String, keepPicture: Boolean = false) {
+        val keeping = QualitySwitch.keepsPicture(
+            asked = keepPicture,
+            sameVideo = loadedId == videoId,
+            frameShown = _shownVideoId.value == videoId,
+            playerActive = player?.playbackState?.let {
+                it != Player.STATE_IDLE && it != Player.STATE_ENDED
+            } == true,
+        )
+        if (keeping) {
+            // Only the pending resolve goes; the playing stream, its sync
+            // loop and its shown frame all stay until the swap below.
+            loadJob?.cancel()
+            loadJob = null
+        } else {
+            unload()
+        }
         loadedId = videoId
         val cap = capFor(videoId)
-        loadedCap = cap
+        // While keeping, loadedCap still names the stream on screen, so an
+        // error from it is judged against its own cap; the swap moves it.
+        if (!keeping) loadedCap = cap
         TrackLog.i(
             TAG,
             "video: asking for picture at cap ${cap}p " +
-                "(held ${_quality.value.held?.let { "${it}p" } ?: "auto"})",
+                "(held ${_quality.value.held?.let { "${it}p" } ?: "auto"})" +
+                (if (keeping) ", keeping current picture until it lands" else ""),
             about = videoId,
         )
         loadJob = scope.launch {
@@ -561,6 +588,13 @@ object MusicVideoEngine {
                     }
                 }
                 if (loadedId != videoId) return@launch
+                if (keeping) {
+                    // The switch failed, not the picture: what is on screen
+                    // keeps playing, and the held pick is retried on the
+                    // next surface, track or quality change.
+                    TrackLog.w(TAG, "video: quality switch found no picture; keeping current", about = videoId)
+                    return@launch
+                }
                 loadedId = null
                 // Settled until something changes it: the age gate by a sign-in
                 // (which clears [noPicture]), the rest not at all. A network
@@ -569,16 +603,20 @@ object MusicVideoEngine {
                 return@launch
             } catch (e: Exception) {
                 // Not remembered as pictureless: the next surface or track
-                // change asks again.
+                // change asks again. A failed switch keeps its picture.
                 TrackLog.w(TAG, "video: couldn't resolve the picture: ${e.message}", about = videoId)
-                if (loadedId == videoId) loadedId = null
+                if (!keeping && loadedId == videoId) loadedId = null
                 return@launch
             }
             if (loadedId != videoId) return@launch
             // A catalogue track's "video" is its cover held still; nothing to show.
+            // On a switch that answer contradicts the frame on screen, so the
+            // frame wins and the switch alone is dropped.
             if (stream == null || stream.aspect < MIN_VIDEO_ASPECT) {
-                noPicture += videoId
-                loadedId = null
+                if (!keeping) {
+                    noPicture += videoId
+                    loadedId = null
+                }
                 return@launch
             }
             TrackLog.i(
@@ -595,12 +633,23 @@ object MusicVideoEngine {
             if (stream.aspect > 0f) _aspect.value = stream.aspect
             _quality.value = _quality.value.copy(heights = stream.heights, activeHeight = stream.height)
             loadedProfile = stream.profileId
-            val start = controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
-            exo.setMediaSource(source, start + seekLeadMs)
-            exo.playWhenReady = controller?.isPlaying == true
+            loadedCap = cap
+            // Sampled now, not when the switch was asked for: the audio kept
+            // moving while the new stream resolved, and landing where it is
+            // (plus the seek lead while playing, exactly on it while paused)
+            // is what makes the swap land without a jump. The shown frame
+            // stays up through prepare; the first new frame replaces it.
+            val playing = controller?.isPlaying == true
+            val start = QualitySwitch.landingPositionMs(
+                audioPositionMs = controller?.currentPosition ?: 0L,
+                seekLeadMs = seekLeadMs,
+                playing = playing,
+            )
+            exo.setMediaSource(source, start)
+            exo.playWhenReady = playing
             exo.prepare()
             lastSeekAt = System.currentTimeMillis()
-            seekStartedAt = lastSeekAt
+            seekStartedAt = if (playing) lastSeekAt else 0L
             startSync()
         }
     }
@@ -809,4 +858,41 @@ internal fun AndroidMusicVideo(
             },
         )
     }
+}
+
+/**
+ * The two decisions a quality switch makes, kept pure so they are
+ * test-pinned: whether the picture on screen survives the switch, and
+ * where the new stream lands.
+ *
+ * A switch used to unload first and resolve second, so picking a height
+ * blanked the picture to its thumbnail for as long as the resolve took —
+ * seconds, when a fallback client had to be asked — then restarted ahead
+ * of the audio by the seek lead, paused or not. Keeping the old stream
+ * playing through the resolve and landing on the audio's current moment
+ * makes the same pick a change of sharpness only.
+ */
+internal object QualitySwitch {
+
+    /**
+     * The current picture is kept only for a switch on the very video whose
+     * frame is on screen, with its player still alive. Anything else — a
+     * track change, no frame yet, an ended or idle player — loads the old
+     * way, dropping what was there first.
+     */
+    fun keepsPicture(
+        asked: Boolean,
+        sameVideo: Boolean,
+        frameShown: Boolean,
+        playerActive: Boolean,
+    ): Boolean = asked && sameVideo && frameShown && playerActive
+
+    /**
+     * Where the new stream starts. Playing, it aims the seek lead ahead of
+     * the audio, so its first frame lands on the audio rather than behind
+     * it. Paused, it lands exactly on the audio: a paused switch that
+     * started a lead ahead showed the wrong frame, then jumped back.
+     */
+    fun landingPositionMs(audioPositionMs: Long, seekLeadMs: Long, playing: Boolean): Long =
+        (audioPositionMs.coerceAtLeast(0L) + if (playing) seekLeadMs.coerceAtLeast(0L) else 0L)
 }
