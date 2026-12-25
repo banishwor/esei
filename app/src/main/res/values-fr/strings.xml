@@ -33,6 +33,7 @@
     <string name="play">Lecture</string>
     <string name="show_video_controls">Afficher les commandes</string>
     <string name="hide_video_controls">Masquer les commandes</string>
+    <string name="video_buffering">Mise en mémoire tampon</string>
     <string name="explore">Explorer</string>
     <string name="listen_now">Écouter maintenant</string>
     <string name="downloads">Téléchargements</string>

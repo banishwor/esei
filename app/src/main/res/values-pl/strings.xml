@@ -35,6 +35,7 @@
     <string name="play">Odtwórz</string>
     <string name="show_video_controls">Pokaż elementy sterowania</string>
     <string name="hide_video_controls">Ukryj elementy sterowania</string>
+    <string name="video_buffering">Buforowanie</string>
     <string name="explore">Odkrywaj</string>
     <string name="listen_now">Posłuchaj teraz</string>
     <string name="downloads">Pobrane</string>

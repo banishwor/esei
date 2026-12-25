@@ -31,6 +31,7 @@
     <string name="play">เล่น</string>
     <string name="show_video_controls">แสดงตัวควบคุม</string>
     <string name="hide_video_controls">ซ่อนตัวควบคุม</string>
+    <string name="video_buffering">กำลังบัฟเฟอร์</string>
     <string name="explore">สำรวจ</string>
     <string name="listen_now">ฟังตอนนี้</string>
     <string name="downloads">การดาวน์โหลด</string>

@@ -86,8 +86,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -196,6 +198,7 @@ fun VideoWatchScreen(
     // localized strings. Play/Pause follows the current state, so
     // TalkBack names the action a tap will take.
     val playPauseLabel = stringResource(if (isPlaying) R.string.pause else R.string.play)
+    val bufferingLabel = stringResource(R.string.video_buffering)
     val moreLabel = stringResource(R.string.more)
 
     // The still stands in only until this video's first frame lands.
@@ -528,14 +531,22 @@ fun VideoWatchScreen(
                     // spinner, 2dp stroke) on the picture itself, shown
                     // whether or not the controls are up, so a loading
                     // video never sits looking paused at 0:00. It rides
-                    // the centre transport disc's place and size.
+                    // the centre transport disc's place and size. For
+                    // TalkBack it is its own polite loading status,
+                    // separate from the centre button under it, so
+                    // buffering is announced without renaming that
+                    // button's Play/Pause action.
                     if (isLoading) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .size(64.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.45f)),
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = bufferingLabel
+                                    liveRegion = LiveRegionMode.Polite
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator(
@@ -958,14 +969,18 @@ private fun WatchControlsOverlay(
                     .size(64.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.45f))
+                    // The label lives on the button itself, not the
+                    // icon: while buffering the icon is gone (the
+                    // spinner overlay stands here) and the button
+                    // must not go unnamed for TalkBack.
+                    .semantics { contentDescription = playPauseLabel }
                     .clickable(role = Role.Button, onClick = onPlayPause),
                 contentAlignment = Alignment.Center,
             ) {
-                // While buffering the spinner overlay stands here.
                 if (!isLoading) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = playPauseLabel,
+                        contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(40.dp),
                     )

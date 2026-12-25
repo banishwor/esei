@@ -31,6 +31,7 @@
     <string name="play">播放</string>
     <string name="show_video_controls">顯示控制項</string>
     <string name="hide_video_controls">隱藏控制項</string>
+    <string name="video_buffering">緩衝中</string>
     <string name="explore">探索</string>
     <string name="listen_now">立即收聽</string>
     <string name="downloads">下載內容</string>

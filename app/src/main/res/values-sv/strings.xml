@@ -27,6 +27,7 @@
     <string name="play">Spela</string>
     <string name="show_video_controls">Visa kontroller</string>
     <string name="hide_video_controls">Dölj kontroller</string>
+    <string name="video_buffering">Buffrar</string>
     <string name="explore">Utforska</string>
     <string name="listen_now">Lyssna nu</string>
     <string name="downloads">Nedladdningar</string>

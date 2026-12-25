@@ -32,6 +32,7 @@
     <string name="play">Çal</string>
     <string name="show_video_controls">Kontrolleri göster</string>
     <string name="hide_video_controls">Kontrolleri gizle</string>
+    <string name="video_buffering">Arabelleğe alınıyor</string>
     <string name="explore">Keşfet</string>
     <string name="listen_now">Şimdi Dinle</string>
     <string name="downloads">İndirmeler</string>
