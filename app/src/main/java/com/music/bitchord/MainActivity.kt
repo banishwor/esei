@@ -4170,6 +4170,15 @@ private fun BitChordApp(
                                             }
                                         },
                                         onUpNextLongPress = openSongMenu,
+                                        // The same AutoPlay answer the full
+                                        // player draws (party-aware), toggled
+                                        // through the service as there.
+                                        autoplayEnabled = autoplayEnabled,
+                                        onToggleAutoplay = {
+                                            if (!refusedByHost()) {
+                                                controller?.toggleAutoplay()
+                                            }
+                                        },
                                         // No top bar on the watch page: the
                                         // video runs up to the status bar.
                                         // Bottom leaves room for the tab
