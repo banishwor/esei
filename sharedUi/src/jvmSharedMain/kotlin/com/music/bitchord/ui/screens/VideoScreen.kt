@@ -74,12 +74,16 @@ fun VideoScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            // Bani's phone verdict on the compact header: still too
-            // tall above the first shelf. The shared padding clears
-            // the whole top bar plus its gap, but the bar's leading
-            // end is empty on a root tab, so the slim title row can
-            // ride up into that space (Home lifts its heading the
-            // same way) instead of stacking a second header under it.
+            // Bani's phone verdicts on the compact header: still too
+            // tall above the first shelf, twice. The shared padding
+            // clears the whole top bar (52dp) plus its gap (12dp),
+            // but on the Video root that bar is empty — no back, no
+            // account, no download button (MainActivity keeps it
+            // that way) — so the slim title row rides almost the
+            // whole bar height up into it, YouTube-style, instead
+            // of stacking a second header under an empty one. The
+            // row then sits in the bar's own band, 16dp below the
+            // status bar, and the first shelf follows it directly.
             contentPadding = PaddingValues(
                 top = (contentPadding.calculateTopPadding() - VIDEO_TITLE_LIFT)
                     .coerceAtLeast(0.dp),
@@ -96,7 +100,7 @@ fun VideoScreen(
                         .padding(
                             start = PAGE_GUTTER,
                             end = PAGE_GUTTER,
-                            bottom = 4.dp,
+                            bottom = 2.dp,
                         ),
                 ) {
                     Text(
@@ -162,5 +166,10 @@ fun VideoScreen(
     }
 }
 
-/** How far the slim title row rides up into the top bar's empty leading space. */
-private val VIDEO_TITLE_LIFT = 16.dp
+/**
+ * How far the slim title row rides up into the empty top bar: the
+ * bar's 52dp plus its 12dp gap, less the 16dp the row keeps below
+ * the status bar. Keep in step with TopBarContentHeight/Gap in
+ * the app module's FrostedTopBar if either ever moves.
+ */
+private val VIDEO_TITLE_LIFT = 48.dp
