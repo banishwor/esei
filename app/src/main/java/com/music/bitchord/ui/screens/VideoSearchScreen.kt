@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -17,10 +19,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -47,6 +46,15 @@ import com.music.bitchord.ui.components.SearchField
 @Composable
 fun VideoSearchScreen(
     search: MainViewModel.VideoSearch?,
+    // The draft lives in the parent: this page leaves composition while
+    // the watch page is up, and coming back must find the query (and
+    // the scroll, via [listState]) exactly as it was left.
+    query: String,
+    onQueryChange: (String) -> Unit,
+    // Focus + keyboard only on a fresh entry from the feed, never on
+    // the return from watch.
+    autoFocus: Boolean,
+    listState: LazyListState = rememberLazyListState(),
     onSubmit: (String) -> Unit,
     onBack: () -> Unit,
     onResultClick: (Int) -> Unit,
@@ -54,12 +62,13 @@ fun VideoSearchScreen(
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
 ) {
-    var query by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
-        keyboardController?.show()
+        if (autoFocus) {
+            focusRequester.requestFocus()
+            keyboardController?.show()
+        }
     }
     Column(modifier = modifier.fillMaxSize().padding(contentPadding)) {
         Row(
@@ -77,7 +86,7 @@ fun VideoSearchScreen(
             }
             SearchField(
                 query = query,
-                onQueryChange = { query = it },
+                onQueryChange = onQueryChange,
                 onSubmit = { onSubmit(query) },
                 focusRequester = focusRequester,
                 placeholder = stringResource(R.string.search_videos),
@@ -101,6 +110,7 @@ fun VideoSearchScreen(
                 message = stringResource(R.string.no_results),
             )
             else -> LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = PAGE_GUTTER,

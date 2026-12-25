@@ -634,6 +634,14 @@ private fun BitChordApp(
     // header. Separate from the main Search tab, which stays
     // music-first; leaving it drops its answer with it.
     var showVideoSearch by rememberSaveable { mutableStateOf(false) }
+    // The video search draft and scroll live here, not in the page:
+    // opening a result swaps the page for the watch page, and Back
+    // must restore the query and position, keyboard closed. Only a
+    // fresh entry from the feed asks for focus; Back to the feed
+    // clears draft, results and scroll together.
+    var videoSearchDraft by rememberSaveable { mutableStateOf("") }
+    var videoSearchFresh by rememberSaveable { mutableStateOf(false) }
+    val videoSearchListState = rememberLazyListState()
     // The watch page full screen: the same surface grown to the whole
     // window, so the tab chrome (top bar, nav/mini-player bars) stands
     // down while it is up. Only ever true on the watch page itself.
@@ -3110,6 +3118,7 @@ private fun BitChordApp(
                 showWatchPage -> showWatchPage = false
                 showVideoSearch -> {
                     showVideoSearch = false
+                    videoSearchDraft = ""
                     viewModel.clearVideoSearch()
                 }
                 showRadioPage -> showRadioPage = false
@@ -4280,13 +4289,21 @@ private fun BitChordApp(
                                     // its history are untouched.
                                     VideoSearchScreen(
                                         search = videoSearch,
+                                        query = videoSearchDraft,
+                                        onQueryChange = { videoSearchDraft = it },
+                                        autoFocus = videoSearchFresh,
+                                        listState = videoSearchListState,
                                         onSubmit = viewModel::searchVideos,
                                         onBack = {
                                             showVideoSearch = false
+                                            videoSearchDraft = ""
                                             viewModel.clearVideoSearch()
                                         },
                                         onResultClick = { index ->
                                             videoSearch?.let { search ->
+                                                // Return from watch restores
+                                                // query + scroll, no keyboard.
+                                                videoSearchFresh = false
                                                 MusicOnlyPlayback.enterWatchContext()
                                                 showWatchPage = true
                                                 playFrom(
@@ -4343,7 +4360,14 @@ private fun BitChordApp(
                                         }
                                     },
                                     onItemLongPress = onShelfLongPress,
-                                    onSearchClick = { showVideoSearch = true },
+                                    onSearchClick = {
+                                        videoSearchDraft = ""
+                                        videoSearchFresh = true
+                                        showVideoSearch = true
+                                        scope.launch {
+                                            videoSearchListState.scrollToItem(0)
+                                        }
+                                    },
                                     onRetry = viewModel::loadVideo,
                                     refreshing = MainViewModel.Feed.VIDEO in refreshing,
                                     onRefresh = { viewModel.refresh(MainViewModel.Feed.VIDEO) },
