@@ -92,8 +92,20 @@ object MusicOnlyPlayback {
     /** Live watch-context read, for Compose and the mini player. */
     fun watchContextActive(): Boolean = decisions >= 0 && watchContext.value.active
 
-    /** The listener opened a video to watch: picture on, mode untouched. */
-    fun enterWatchContext() = decide { watchContext.update { it.enter() } }
+    /**
+     * The listener deliberately opened a video to watch — a feed,
+     * search or channel tap into the watch page: picture on, mode
+     * untouched, and any "Listen only" conversion ends here, so
+     * auto-save pauses from this deliberate watch until "Listen
+     * only" resumes it. Merely browsing the Video tab never calls
+     * this and never pauses a converted queue. The tapped track's
+     * per-track picture choice is dropped, so a "Listen only" hide
+     * on that same track cannot leave the watch page pictureless.
+     */
+    fun enterWatchContext(videoId: String? = null) = decide {
+        watchContext.update { it.enter() }
+        if (videoId != null) overrides.update { it.clear(videoId) }
+    }
 
     /**
      * "Listen only" from the watch page or the song menu: the queue
@@ -103,9 +115,9 @@ object MusicOnlyPlayback {
      * the queue is heard in the music player, so the auto-save rule
      * starts applying to it — see [isListenOnlyConverted]. Watching
      * the picture again from the music place ([watchFromMenu]) does
-     * not undo it; entering the Video tab
-     * ([importConvertedToWatchPlace]) or tapping a video to watch
-     * there ([enterWatchContext]) is the way back to the watch place.
+     * not undo it, and neither does browsing the Video tab;
+     * deliberately tapping a video to watch there
+     * ([enterWatchContext]) is the way back to the watch place.
      */
     fun listenOnlyFromWatch(videoId: String?) = decide {
         watchContext.update { it.listenOnly() }
@@ -120,33 +132,12 @@ object MusicOnlyPlayback {
      * the Video tab never does. The picture may still show for the
      * playing track — "Watch video" in the music place is the old
      * music-player video style, and auto-save continues through it.
-     * Entering the Video tab, tapping a video to watch there, or a
-     * non-watch track ends the conversion.
+     * Browsing the Video tab keeps the conversion (and the
+     * counting); deliberately tapping a video to watch there, or a
+     * non-watch track, ends it.
      */
     fun isListenOnlyConverted(song: Song): Boolean =
         song.isVideoTabOrigin && song.isVideoWatchRow && watchContext.value.converted
-
-    /**
-     * The listener entered the Video tab while a converted queue is
-     * playing: presentation follows place, so the queue imports to
-     * the watch style — watch context back on, the conversion latch
-     * cleared, and the playing track's per-track picture choice
-     * dropped so a "Listen only" hide cannot leave the watch page
-     * pictureless. Auto-save pauses from here (the sampler stops
-     * seeing a converted play and banks the converted sitting);
-     * "Listen only" again resumes it. The page itself is not forced
-     * open: the return pill / PiP in the feed is the surface, and
-     * browsing the feed must stay possible. Returns whether an
-     * import happened; any other play is untouched.
-     */
-    fun importConvertedToWatchPlace(song: Song?): Boolean {
-        if (song == null || !isListenOnlyConverted(song)) return false
-        decide {
-            watchContext.update { it.importToWatchPlace() }
-            overrides.update { it.clear(song.videoId) }
-        }
-        return true
-    }
 
     /** Playback became [song]: the flag follows the queue's marker. */
     fun onCurrentSong(song: Song?) = decide {
@@ -240,9 +231,10 @@ object MusicOnlyPlayback {
      * Presentation follows place: in the music place this is the old
      * music-player video style for this track, and on a converted
      * Video-tab play the conversion — and auto-save with it —
-     * continues untouched. Only entering the Video tab imports the
-     * queue back to the watch style and pauses auto-save. Any other
-     * play is the plain per-track picture choice it always was.
+     * continues untouched. Only deliberately opening a video to
+     * watch in the Video tab pauses auto-save; browsing it does
+     * not. Any other play is the plain per-track picture choice
+     * it always was.
      */
     fun watchFromMenu(song: Song) {
         watch(song.videoId)
@@ -342,9 +334,10 @@ val Song.isVideoWatchRow: Boolean
  * Up-next rows and page exits; Listen only moves the queue to the
  * music place and latches the conversion for it, so the next row
  * stays music style and auto-save keeps applying — even if the
- * playing track's picture is switched back on there. Entering the
- * Video tab imports a converted queue back to the watch place and
- * pauses auto-save; flipping the global mode latches the context off
+ * playing track's picture is switched back on there. Browsing the
+ * Video tab leaves a converted queue counting; deliberately
+ * opening a video to watch there pauses auto-save. Flipping the
+ * global mode latches the context off
  * without converting; a non-watch track clears every latch, and
  * tapping to watch again always re-enters.
  */
@@ -353,8 +346,9 @@ data class WatchContext(
     val suppressed: Boolean = false,
     /**
      * Listen only was picked: this watch queue is in the music place,
-     * picture off by default and auto-save applying, until it is
-     * imported back to the Video tab or playback leaves the queue.
+     * picture off by default and auto-save applying — browsing the
+     * Video tab included — until a video is deliberately opened to
+     * watch or playback leaves the queue.
      */
     val converted: Boolean = false,
 ) {
@@ -362,13 +356,6 @@ data class WatchContext(
 
     fun listenOnly(): WatchContext =
         WatchContext(active = false, suppressed = true, converted = true)
-
-    /**
-     * The Video tab was entered with this queue playing: a converted
-     * queue imports to the watch place; anything else (already
-     * watching, or the global mode flipped by hand) is left as it is.
-     */
-    fun importToWatchPlace(): WatchContext = if (converted) enter() else this
 
     /** The global Audio/Video mode was flipped by hand: it wins. */
     fun modeChanged(): WatchContext = WatchContext(active = false, suppressed = true)

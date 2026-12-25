@@ -121,30 +121,31 @@ class PresentationMenuTest {
     }
 
     @Test
-    fun `entering the video tab imports a converted queue and pauses auto-save`() {
+    fun `browsing keeps counting, deliberate watch pauses, listen only resumes`() {
+        // Bani's rule: browsing the Video tab alone pauses nothing —
+        // there is no tab-entry transition, so a converted queue
+        // stays converted (and counting) across Up-next rows while
+        // the feed is browsed.
         val converted = WatchContext().enter().listenOnly()
-        val imported = converted.importToWatchPlace()
-        // Watch style again, conversion gone: the sampler stops
-        // seeing a converted play, so auto-save pauses there.
-        assertTrue(imported.active)
-        assertFalse(imported.converted)
-        // Up-next rows stay in the watch place after the import.
-        assertTrue(imported.onCurrent(isWatchRow = true).active)
+        assertTrue(converted.onCurrent(isWatchRow = true).converted)
+        // Deliberately opening a video to watch is the pause: watch
+        // style again, conversion gone, so the sampler stops seeing
+        // a converted play and banks the converted sitting.
+        val watching = converted.enter()
+        assertTrue(watching.active)
+        assertFalse(watching.converted)
+        // Up-next rows stay in the watch place after that entry.
+        assertTrue(watching.onCurrent(isWatchRow = true).active)
         // Listen only again resumes the conversion.
-        assertTrue(imported.listenOnly().converted)
-        // Anything not converted is left exactly as it was: already
-        // watching, or the global mode flipped by hand.
-        assertEquals(WatchContext().enter(), WatchContext().enter().importToWatchPlace())
-        val modeFlipped = WatchContext().enter().modeChanged()
-        assertEquals(modeFlipped, modeFlipped.importToWatchPlace())
-        assertEquals(WatchContext(), WatchContext().importToWatchPlace())
+        assertTrue(watching.listenOnly().converted)
     }
 
     @Test
     fun `clearing a picture choice lets the place decide`() {
-        // The import drops the playing track's choice either way, so
-        // a Listen only hide cannot leave the watch page pictureless
-        // and a Watch video keep cannot outlive the place change.
+        // Deliberately opening a video to watch drops that track's
+        // choice either way, so a Listen only hide cannot leave the
+        // watch page pictureless and a Watch video keep cannot
+        // outlive the deliberate entry.
         val clearedHide = PictureOverrides().hide("v").clear("v")
         assertTrue(clearedHide.showsPicture("v", musicOnlyActive = false))
         val clearedWatch = PictureOverrides().watch("v").clear("v")
