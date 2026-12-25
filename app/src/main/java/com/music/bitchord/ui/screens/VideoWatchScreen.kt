@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
 import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -83,6 +84,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -181,6 +186,11 @@ fun VideoWatchScreen(
     // The still stands in only until this video's first frame lands.
     var rendered by remember(song?.videoId) { mutableStateOf(false) }
     var controlsShown by remember { mutableStateOf(true) }
+    // Spoken name of the picture's semantic toggle, following state
+    // like Play/Pause above.
+    val controlsToggleLabel = stringResource(
+        if (controlsShown) R.string.hide_video_controls else R.string.show_video_controls,
+    )
     // Bumped by every touch on the controls, so the idle timer starts over.
     var touches by remember { mutableIntStateOf(0) }
     var showQuality by remember { mutableStateOf(false) }
@@ -269,7 +279,14 @@ fun VideoWatchScreen(
         gestureFraction = currentVolume()
     }
     LaunchedEffect(controlsShown, isPlaying, touches, scrubbing) {
-        if (controlsShown && isPlaying && !scrubbing) {
+        // Touch exploration (TalkBack / switch access) suspends the
+        // idle hide outright: a screen-reader user working through
+        // the controls must not have them vanish mid-focus. Checked
+        // fresh each time the timer would start, so turning TalkBack
+        // on while the page is up takes effect on the next touch.
+        val touchExploration = (context.getSystemService(Context.ACCESSIBILITY_SERVICE)
+            as? AccessibilityManager)?.isTouchExplorationEnabled == true
+        if (controlsShown && isPlaying && !scrubbing && !touchExploration) {
             delay(WATCH_CONTROLS_IDLE_MS)
             controlsShown = false
         }
@@ -323,6 +340,21 @@ fun VideoWatchScreen(
                     .width(playerWidth)
                     .height(playerHeight)
                     .background(Color.Black)
+                    // The tap gestures below are invisible to TalkBack
+                    // and switch access, so the picture itself carries
+                    // the same toggle as a semantic action. No
+                    // mergeDescendants: the overlay's own controls
+                    // stay independently reachable, and this node is
+                    // how they come back once auto-hidden.
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = controlsToggleLabel
+                        onClick {
+                            controlsShown = !controlsShown
+                            if (controlsShown) touches++
+                            true
+                        }
+                    }
                     // MX-style vertical drags: the left side rides the
                     // window brightness, the right side the music
                     // volume, a full-height swipe covering the whole
