@@ -94,11 +94,13 @@ object MusicOnlyPlayback {
 
     /**
      * The listener deliberately opened a video to watch — a feed,
-     * search or channel tap into the watch page: picture on, mode
+     * search or channel tap into the watch page, or a tap on the
+     * in-app PiP window: picture on, mode
      * untouched, and any "Listen only" conversion ends here, so
      * auto-save pauses from this deliberate watch until "Listen
-     * only" resumes it. Merely browsing the Video tab never calls
-     * this and never pauses a converted queue. The tapped track's
+     * only" — or closing the PiP window — resumes it. Merely
+     * browsing the Video tab never calls this and never pauses a
+     * converted queue. The tapped track's
      * per-track picture choice is dropped, so a "Listen only" hide
      * on that same track cannot leave the watch page pictureless.
      */
@@ -125,9 +127,25 @@ object MusicOnlyPlayback {
     }
 
     /**
+     * Closing the in-app PiP window: done watching, so the queue
+     * moves to the music place exactly as "Listen only" moves it —
+     * auto-save counting resumes from the close, watched time
+     * counting, not only from a later "Listen only" tap. The caller
+     * pauses playback and runs the same conversion trigger, so a
+     * track already past halfway is saved at the close; resuming
+     * from the mini player then hears it as listening, picture off
+     * by default for the queue.
+     */
+    fun closeWatchPip(videoId: String?) = decide {
+        watchContext.update { it.closePip() }
+        if (videoId != null) overrides.update { it.hide(videoId) }
+    }
+
+    /**
      * Whether [song] is a Video-tab play the listener has converted to
-     * listening with "Listen only": still a watch-queue row by origin,
-     * but in the music place, Up-next rows included. This is the one
+     * listening — "Listen only", or closing the PiP window: still a
+     * watch-queue row by origin, but in the music place, Up-next
+     * rows included. This is the one
      * state in which a Video-origin play may auto-save; watching in
      * the Video tab never does. The picture may still show for the
      * playing track — "Watch video" in the music place is the old
@@ -331,8 +349,9 @@ val Song.isVideoWatchRow: Boolean
  * The watch context as a pure state machine, so its edges are testable
  * without a player: entering is the listener tapping a video to watch
  * in the Video tab; the flag then follows the queue marker across
- * Up-next rows and page exits; Listen only moves the queue to the
- * music place and latches the conversion for it, so the next row
+ * Up-next rows and page exits; Listen only — and closing the PiP
+ * window — moves the queue to the music place and latches the
+ * conversion for it, so the next row
  * stays music style and auto-save keeps applying — even if the
  * playing track's picture is switched back on there. Browsing the
  * Video tab leaves a converted queue counting; deliberately
@@ -345,7 +364,8 @@ data class WatchContext(
     val active: Boolean = false,
     val suppressed: Boolean = false,
     /**
-     * Listen only was picked: this watch queue is in the music place,
+     * Converted to listening — Listen only picked, or the PiP
+     * window closed: this watch queue is in the music place,
      * picture off by default and auto-save applying — browsing the
      * Video tab included — until a video is deliberately opened to
      * watch or playback leaves the queue.
@@ -356,6 +376,9 @@ data class WatchContext(
 
     fun listenOnly(): WatchContext =
         WatchContext(active = false, suppressed = true, converted = true)
+
+    /** Closing the PiP window converts exactly as Listen only does. */
+    fun closePip(): WatchContext = listenOnly()
 
     /** The global Audio/Video mode was flipped by hand: it wins. */
     fun modeChanged(): WatchContext = WatchContext(active = false, suppressed = true)

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -63,6 +64,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -670,17 +672,42 @@ fun VideoWatchScreen(
                                     )
                                 }
                                 // One control layer only: transport lives
-                                // on the picture. Under the title just the
-                                // song-first action and the overflow.
+                                // on the picture. Under the artist, left,
+                                // the song-first action as a small chip;
+                                // the overflow stays at the edge.
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.padding(top = 6.dp),
+                                    modifier = Modifier.padding(top = 8.dp),
                                 ) {
-                                    Spacer(Modifier.weight(1f))
-                                    Button(onClick = onListenOnly) {
-                                        Text(stringResource(R.string.listen_only))
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.clickable(
+                                            role = Role.Button,
+                                            onClick = onListenOnly,
+                                        ),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(
+                                                horizontal = 12.dp,
+                                                vertical = 7.dp,
+                                            ),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Headphones,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.listen_only),
+                                                style = MaterialTheme.typography.labelLarge,
+                                            )
+                                        }
                                     }
+                                    Spacer(Modifier.weight(1f))
                                     IconButton(onClick = { onMore(song) }) {
                                         Icon(
                                             imageVector = Icons.Rounded.MoreVert,

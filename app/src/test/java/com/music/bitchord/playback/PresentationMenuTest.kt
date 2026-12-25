@@ -141,6 +141,20 @@ class PresentationMenuTest {
     }
 
     @Test
+    fun `closing the pip window resumes counting like listen only`() {
+        // Bani's rule: PiP close resumes auto-save counting too, not
+        // only Listen only — the queue converts to the music place,
+        // latched across Up-next rows like a Listen only conversion.
+        val closed = WatchContext().enter().closePip()
+        assertFalse(closed.active)
+        assertTrue(closed.converted)
+        assertTrue(closed.onCurrent(isWatchRow = true).converted)
+        // Deliberately tapping a video to watch again pauses again.
+        assertTrue(closed.enter().active)
+        assertFalse(closed.enter().converted)
+    }
+
+    @Test
     fun `clearing a picture choice lets the place decide`() {
         // Deliberately opening a video to watch drops that track's
         // choice either way, so a Listen only hide cannot leave the

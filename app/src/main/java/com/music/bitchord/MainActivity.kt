@@ -33,8 +33,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -70,6 +72,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.IosShare
@@ -111,8 +115,11 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
@@ -131,6 +138,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.music.bitchord.auth.DiscordLoginScreen
 import com.music.bitchord.auth.SpotifyLoginScreen
@@ -340,6 +348,7 @@ import com.music.bitchord.data.model.TopPick
 import com.music.bitchord.data.model.TopPickKind
 import com.music.bitchord.data.model.TopPickMood
 import com.music.bitchord.ui.screens.MoodGridPage
+import com.music.bitchord.ui.player.AndroidMusicVideo
 import com.music.bitchord.ui.player.NowPlayingScreen
 import com.music.bitchord.ui.player.QueueAutoMixPill
 import com.music.bitchord.playback.audio.bitperfect.BitPerfectOutput
@@ -630,6 +639,12 @@ private fun BitChordApp(
     // tap) does not end the watch context: the picture keeps playing in
     // the mini player, and tapping that returns here.
     var showWatchPage by rememberSaveable { mutableStateOf(false) }
+    // The in-app PiP window's close button: stops playback and
+    // dismisses the window for that sitting only. Expanding it, or
+    // explicitly opening a video again (feed, video search, channel
+    // shelf, Up next), clears the dismissal, so replaying the same
+    // video later gets its PiP back instead of losing it for good.
+    var watchPipDismissedId by rememberSaveable { mutableStateOf<String?>(null) }
     // The Video tab's own search page, pushed over the feed from its
     // header. Separate from the main Search tab, which stays
     // music-first; leaving it drops its answer with it.
@@ -1258,7 +1273,8 @@ private fun BitChordApp(
     // converted to listening with "Listen only" keeps counting
     // toward auto-save while the feed is browsed. Only deliberately
     // opening a video to watch (the feed/search/channel taps below,
-    // via enterWatchContext) pauses it, until "Listen only" again.
+    // via enterWatchContext) pauses it, until "Listen only" again —
+    // or closing the PiP window, which converts the same way.
     val queueUndo by QueueScreenUndo.notice.collectAsStateWithLifecycle()
     // A music video's picture follows this controller's clock — see [MusicVideoEngine].
     DisposableEffect(controller) {
@@ -4292,6 +4308,7 @@ private fun BitChordApp(
                                         },
                                         onMore = openSongMenu,
                                         onUpNextClick = { offset ->
+                                            watchPipDismissedId = null
                                             controller?.let { c ->
                                                 c.seekTo(player.queueIndex + 1 + offset, 0L)
                                                 c.play()
@@ -4335,6 +4352,7 @@ private fun BitChordApp(
                                         channelShelfLoading = channelShelf?.loading == true,
                                         onChannelShelfClick = { index ->
                                             channelShelf?.let { shelf ->
+                                                watchPipDismissedId = null
                                                 MusicOnlyPlayback.enterWatchContext(
                                                     shelf.songs.getOrNull(index)?.videoId,
                                                 )
@@ -4392,6 +4410,7 @@ private fun BitChordApp(
                                                 // Return from watch restores
                                                 // query + scroll, no keyboard.
                                                 videoSearchFresh = false
+                                                watchPipDismissedId = null
                                                 MusicOnlyPlayback.enterWatchContext(
                                                     search.songs.getOrNull(index)?.videoId,
                                                 )
@@ -4429,6 +4448,7 @@ private fun BitChordApp(
                                             shelves?.let { VideoFeed.watchQueue(it, videoId) }
                                         }
                                         if (watch != null) {
+                                            watchPipDismissedId = null
                                             MusicOnlyPlayback.enterWatchContext(item.videoId)
                                             showWatchPage = true
                                             playFrom(
@@ -4923,7 +4943,12 @@ private fun BitChordApp(
                                 // Not on a release page, whose pill already carries
                                 // three of its own controls — Apple Music leaves the
                                 // profile off its album pages too.
-                                if (!isReleaseDetail) TopBarAccountButton(
+                                // No account button in the Video tab:
+                                // that header is title + search only.
+                                if (!isReleaseDetail &&
+                                    !(videoTabEnabled && selectedTab == TAB_VIDEO &&
+                                        route == null && detail == null)
+                                ) TopBarAccountButton(
                                     account = account,
                                     onClick = {
                                         if (signedIn) {
@@ -4947,53 +4972,149 @@ private fun BitChordApp(
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
 
-                    // Return to video: the mini player is hidden inside the
-                    // Video tab, so after Back/swipe-down from the watch page
-                    // this small pill is the direct way back — including
-                    // after auto-advance to a video not in the feed. It only
-                    // reopens the page: no requeue, no seek, same position.
+                    // In-app PiP: the mini player is hidden inside the
+                    // Video tab, so after Back/swipe-down from the watch
+                    // page the picture itself stays, YouTube-style, in a
+                    // small window bottom-right — including after
+                    // auto-advance to a video not in the feed. Tap
+                    // expands back to the watch page (no requeue, no
+                    // seek, same position); close pauses playback,
+                    // dismisses the window for that sitting, and
+                    // converts the queue to listening (below).
+                    // The window only appears in an active watch
+                    // context, so it auto-showing while the feed is
+                    // browsed pauses nothing by itself — a converted
+                    // queue gets no PiP and keeps counting. Tapping
+                    // it (expand, or its play/pause) is deliberate
+                    // watching and goes through enterWatchContext,
+                    // which pauses auto-save until "Listen only".
+                    // Close resumes the counting too: it converts
+                    // the queue to the music place exactly as
+                    // "Listen only" does — watched time counts, a
+                    // track already past halfway saves at the
+                    // close — and the mini player returns here,
+                    // paused, to resume listening from.
                     val returnSong = player.song?.takeIf {
                         videoTabEnabled && selectedTab == TAB_VIDEO && !showWatchPage &&
                             route == null && detail == null &&
                             selectedMoodGenre == null && !showRadioPage &&
-                            it.isVideoWatchRow && MusicOnlyPlayback.watchContextActive()
+                            it.isVideoWatchRow && MusicOnlyPlayback.watchContextActive() &&
+                            it.videoId != watchPipDismissedId
                     }
+                    val pipLabel = stringResource(R.string.now_playing) +
+                        (returnSong?.let { ": ${it.title}" } ?: "")
                     if (returnSong != null) Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.inverseSurface,
-                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                        shadowElevation = 6.dp,
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Black,
+                        contentColor = Color.White,
+                        shadowElevation = 8.dp,
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 148.dp, start = 24.dp, end = 24.dp)
-                            .widthIn(max = 420.dp)
-                            .clickable(role = Role.Button) { showWatchPage = true },
+                            .align(Alignment.BottomEnd)
+                            .padding(bottom = 148.dp, end = 12.dp)
+                            .width(192.dp)
+                            .aspectRatio(16f / 9f)
+                            // TalkBack names the window and its expand
+                            // action; play/pause and close inside keep
+                            // their own labels.
+                            .semantics { contentDescription = pipLabel }
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = pipLabel,
+                            ) {
+                                watchPipDismissedId = null
+                                MusicOnlyPlayback.enterWatchContext(returnSong.videoId)
+                                showWatchPage = true
+                            },
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(
-                                start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp,
-                            ),
-                        ) {
-                            Icon(
-                                BitChordIcons.TabVideo,
+                        Box(Modifier.fillMaxSize()) {
+                            AsyncImage(
+                                model = returnSong.thumbnailUrl,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
                             )
-                            Spacer(Modifier.width(8.dp))
+                            // Same surface claim as the watch page:
+                            // the mini player is hidden here, so this
+                            // window is where the picture belongs.
+                            AndroidMusicVideo(
+                                videoId = returnSong.videoId,
+                                fit = true,
+                                onRenderedChanged = {},
+                                modifier = Modifier.fillMaxSize(),
+                                priority = 2,
+                            )
                             Text(
-                                text = stringResource(R.string.now_playing) +
-                                    " · " + returnSong.title,
-                                style = MaterialTheme.typography.labelLarge,
+                                text = returnSong.title,
+                                style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                             )
-                            Icon(
-                                BitChordIcons.ChevronRight,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                                    .clickable(role = Role.Button) {
+                                        MusicOnlyPlayback.enterWatchContext(
+                                            returnSong.videoId,
+                                        )
+                                        togglePlayPause()
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (player.isPlaying) {
+                                        Icons.Rounded.Pause
+                                    } else {
+                                        Icons.Rounded.PlayArrow
+                                    },
+                                    contentDescription = stringResource(
+                                        if (player.isPlaying) R.string.pause else R.string.play,
+                                    ),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                                    .clickable(role = Role.Button) {
+                                        // Convert before pausing, so the
+                                        // sitting banks as listening —
+                                        // watched time included — and
+                                        // the conversion trigger can
+                                        // save a track already past
+                                        // halfway at the close itself.
+                                        MusicOnlyPlayback.closeWatchPip(
+                                            returnSong.videoId,
+                                        )
+                                        AutoSave.onListenOnlyConversion(
+                                            context,
+                                            returnSong,
+                                            player.durationMs,
+                                        )
+                                        watchPipDismissedId = returnSong.videoId
+                                        controller?.pause()
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.close),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
 
