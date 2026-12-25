@@ -83,7 +83,7 @@ object MusicOnlyPlayback {
      * seed's source). It is the watch-context marker: Phase 1D's
      * no-auto-download rule reads the same flag, so it must survive
      * leaving the page and moving through Up next, and only end when
-     * playback leaves the watch queue or the listener picks Audio only.
+     * playback leaves the watch queue or the listener picks Listen only.
      */
     const val WATCH_SOURCE_ID = "esei:video-watch"
 
@@ -96,21 +96,22 @@ object MusicOnlyPlayback {
     fun enterWatchContext() = decide { watchContext.update { it.enter() } }
 
     /**
-     * "Audio only" on the watch page: picture off for this watch queue,
+     * "Listen only" from the watch page or the song menu: picture
+     * off for this watch queue,
      * latched so the next Up-next row does not turn it back on. Tapping
      * a video to watch again ([enterWatchContext]) is the way back.
      * This is also the conversion to listening: from here the queue is
      * heard in the music player, so the auto-save rule starts applying
      * to it — see [isListenOnlyConverted].
      */
-    fun audioOnlyFromWatch(videoId: String?) = decide {
-        watchContext.update { it.audioOnly() }
+    fun listenOnlyFromWatch(videoId: String?) = decide {
+        watchContext.update { it.listenOnly() }
         if (videoId != null) overrides.update { it.hide(videoId) }
     }
 
     /**
      * Whether [song] is a Video-tab play the listener has converted to
-     * listening with "Audio only": still a watch-queue row by origin,
+     * listening with "Listen only": still a watch-queue row by origin,
      * but heard in the music player with the picture latched off for
      * the whole queue, Up-next rows included. This is the one state in
      * which a Video-origin play may auto-save; watching alone never
@@ -149,7 +150,7 @@ object MusicOnlyPlayback {
      * to watch plays as itself with its picture, whatever the global
      * Audio/Video mode says. Watching never flips that mode; leaving
      * the watch page keeps the picture (mini player included) until
-     * Audio only or a non-watch track ends the context.
+     * Listen only or a non-watch track ends the context.
      */
     fun isActive(): Boolean =
         AppSettings.preferMusicOnly.value && !ListenTogether.state.value.inParty &&
@@ -167,7 +168,7 @@ object MusicOnlyPlayback {
     fun showsPicture(videoId: String): Boolean {
         // [decisions] is read only so that Compose re-asks when it moves.
         if (decisions < 0) return false
-        // The watch page's Audio only hides the picture for the whole
+        // Listen only hides the picture for the whole
         // watch queue, in Video mode too; an explicit Watch video for
         // this track still wins over it.
         if (videoId in overrides.value.kept) return true
@@ -206,8 +207,40 @@ object MusicOnlyPlayback {
     /** "Watch video" from the song menu: [videoId]'s picture shows for this play. */
     fun watch(videoId: String) = keep(videoId)
 
-    /** "Audio only" from the song menu: [videoId]'s picture hides for this play. */
+    /**
+     * "Watch video" from the song menu for the playing [song]. On a
+     * converted Video-tab play this is going back to watching, so it
+     * ends the conversion with the latch — auto-save stops there,
+     * exactly as tapping a video to watch again does. Any other play
+     * is the plain per-track picture choice it always was.
+     */
+    fun watchFromMenu(song: Song) {
+        if (isListenOnlyConverted(song)) enterWatchContext()
+        watch(song.videoId)
+    }
+
+    /** "Listen only" from the song menu: [videoId]'s picture hides for this play. */
     fun hidePicture(videoId: String) = decide { overrides.update { it.hide(videoId) } }
+
+    /**
+     * "Listen only" from the song menu for the playing [song]: one
+     * label, one action, wherever it is tapped. On a Video-tab watch
+     * play it is the same conversion as the watch page's button —
+     * picture latched off for the queue, auto-save starts, watched
+     * time counting — and this returns true so the caller can run
+     * the conversion trigger. Any other play keeps the per-track
+     * picture choice it always had, and returns false: a Search or
+     * Home video already auto-saves as ordinary listening, and the
+     * global Audio/Video preference is untouched either way.
+     */
+    fun listenOnlyFromMenu(song: Song): Boolean {
+        if (!song.isVideoTabOrigin || !song.isVideoWatchRow) {
+            hidePicture(song.videoId)
+            return false
+        }
+        listenOnlyFromWatch(song.videoId)
+        return true
+    }
 
     /**
      * Playback moved on: choices made for other tracks are spent, so a
@@ -277,7 +310,7 @@ val Song.isVideoWatchRow: Boolean
  * The watch context as a pure state machine, so its edges are testable
  * without a player: entering is the listener tapping a video to watch;
  * the flag then follows the queue marker across Up-next rows and page
- * exits; Audio only (or flipping the global mode) latches it off for
+ * exits; Listen only (or flipping the global mode) latches it off for
  * this watch queue so the next row cannot turn the picture back on;
  * a non-watch track clears the latch, and tapping to watch again
  * always re-enters.
@@ -285,12 +318,12 @@ val Song.isVideoWatchRow: Boolean
 data class WatchContext(
     val active: Boolean = false,
     val suppressed: Boolean = false,
-    /** Audio only was picked: hide the picture for this watch queue. */
+    /** Listen only was picked: hide the picture for this watch queue. */
     val hidePicture: Boolean = false,
 ) {
     fun enter(): WatchContext = WatchContext(active = true)
 
-    fun audioOnly(): WatchContext =
+    fun listenOnly(): WatchContext =
         WatchContext(active = false, suppressed = true, hidePicture = true)
 
     /** The global Audio/Video mode was flipped by hand: it wins. */
@@ -337,7 +370,7 @@ data class PictureOverrides(
 }
 
 /** Which presentation row the song menu offers for the playing track. */
-enum class PresentationAction { WATCH_VIDEO, AUDIO_ONLY }
+enum class PresentationAction { WATCH_VIDEO, LISTEN_ONLY }
 
 /**
  * The menu's presentation row for a playing track: a video row offers the
@@ -347,7 +380,7 @@ enum class PresentationAction { WATCH_VIDEO, AUDIO_ONLY }
 fun presentationAction(isVideoRow: Boolean, pictureShowing: Boolean): PresentationAction? =
     when {
         !isVideoRow -> null
-        pictureShowing -> PresentationAction.AUDIO_ONLY
+        pictureShowing -> PresentationAction.LISTEN_ONLY
         else -> PresentationAction.WATCH_VIDEO
     }
 

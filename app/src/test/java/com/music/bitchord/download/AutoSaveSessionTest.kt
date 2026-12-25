@@ -146,7 +146,7 @@ class AutoSaveSessionTest {
         assertTrue(enqueued.isEmpty())
         assertNull(session.progress)
 
-        // "Audio only": the watched 3s counts, so one more second of
+        // "Listen only": the watched 3s counts, so one more second of
         // listening is 4s of the 10s track — still short of half.
         nowMs += 1_000L
         tick(watched, converted = true)

@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The song menu's presentation rows: "Watch video" / "Audio only" toggle
+ * The song menu's presentation rows: "Watch video" / "Listen only" toggle
  * the playing video's picture for this play of the track, beside — never
  * instead of — the counterpart version swap.
  */
@@ -20,7 +20,7 @@ class PresentationMenuTest {
             presentationAction(isVideoRow = true, pictureShowing = false),
         )
         assertEquals(
-            PresentationAction.AUDIO_ONLY,
+            PresentationAction.LISTEN_ONLY,
             presentationAction(isVideoRow = true, pictureShowing = true),
         )
     }
@@ -40,7 +40,7 @@ class PresentationMenuTest {
     }
 
     @Test
-    fun `watch shows the picture in audio mode and audio only hides it in video mode`() {
+    fun `watch shows the picture in audio mode and listen only hides it in video mode`() {
         assertTrue(PictureOverrides().watch("v").showsPicture("v", musicOnlyActive = true))
         assertFalse(PictureOverrides().hide("v").showsPicture("v", musicOnlyActive = false))
     }
@@ -81,8 +81,8 @@ class PresentationMenuTest {
     }
 
     @Test
-    fun `audio only latches for the watch queue until a fresh watch tap`() {
-        var context = WatchContext().enter().audioOnly()
+    fun `listen only latches for the watch queue until a fresh watch tap`() {
+        var context = WatchContext().enter().listenOnly()
         assertFalse(context.active)
         // The conversion latch itself: this is what lets the queue
         // count as listening for auto-save from here on.
@@ -97,7 +97,7 @@ class PresentationMenuTest {
         assertTrue(context.enter().active)
         assertFalse(context.enter().hidePicture)
         // A non-watch track clears the latch.
-        val cleared = WatchContext().enter().audioOnly().onCurrent(isWatchRow = false)
+        val cleared = WatchContext().enter().listenOnly().onCurrent(isWatchRow = false)
         assertTrue(cleared.onCurrent(isWatchRow = true).active)
     }
 

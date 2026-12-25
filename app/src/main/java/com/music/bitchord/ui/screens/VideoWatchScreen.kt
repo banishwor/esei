@@ -146,7 +146,7 @@ private enum class WatchGestureKind { BRIGHTNESS, VOLUME }
  *
  * Leaving this page does not stop the picture: the watch context (see
  * MusicOnlyPlayback) keeps it in the mini player, whose tap returns
- * here. "Audio only" is the way out of the picture without touching
+ * here. "Listen only" is the way out of the picture without touching
  * the global Audio/Video mode.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -169,7 +169,7 @@ fun VideoWatchScreen(
     onSeekByMs: (Long) -> Unit = {},
     onFullscreenChange: (Boolean) -> Unit,
     onBack: () -> Unit = {},
-    onAudioOnly: () -> Unit,
+    onListenOnly: () -> Unit,
     onMore: (Song) -> Unit,
     onUpNextClick: (Int) -> Unit,
     onUpNextLongPress: ((Song) -> Unit)? = null,
@@ -652,8 +652,8 @@ fun VideoWatchScreen(
                                     modifier = Modifier.padding(top = 6.dp),
                                 ) {
                                     Spacer(Modifier.weight(1f))
-                                    Button(onClick = onAudioOnly) {
-                                        Text(stringResource(R.string.audio_only))
+                                    Button(onClick = onListenOnly) {
+                                        Text(stringResource(R.string.listen_only))
                                     }
                                     IconButton(onClick = { onMore(song) }) {
                                         Icon(
