@@ -651,7 +651,7 @@ private fun BitChordApp(
         if (!videoTabEnabled) {
             showWatchPage = false
             showVideoSearch = false
-            watchFullscreen = false
+            // Fullscreen clears via the showWatchPage effect below.
         }
     }
     // The watch page full screen: the same surface grown to the whole
