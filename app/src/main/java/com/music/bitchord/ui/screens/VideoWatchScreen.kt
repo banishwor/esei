@@ -155,6 +155,9 @@ fun VideoWatchScreen(
     song: Song?,
     upNext: List<Song>,
     isPlaying: Boolean,
+    // Buffering, the same flag the original player's play button
+    // answers to (STATE_BUFFERING incl. stream-URL resolution).
+    isLoading: Boolean = false,
     showsPicture: Boolean,
     positionMs: Long,
     durationMs: Long,
@@ -487,6 +490,7 @@ fun VideoWatchScreen(
                         WatchControlsOverlay(
                             song = song,
                             isPlaying = isPlaying,
+                            isLoading = isLoading,
                             playPauseLabel = playPauseLabel,
                             positionMs = positionMs,
                             durationMs = durationMs,
@@ -516,6 +520,28 @@ fun VideoWatchScreen(
                                 if (!active) touches++
                             },
                         )
+                    }
+
+                    // Buffering: the original player's indicator (white
+                    // spinner, 2dp stroke) on the picture itself, shown
+                    // whether or not the controls are up, so a loading
+                    // video never sits looking paused at 0:00. It rides
+                    // the centre transport disc's place and size.
+                    if (isLoading) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(36.dp),
+                            )
+                        }
                     }
 
                     // Double-tap seek flash, on the side tapped.
@@ -769,6 +795,7 @@ private fun WatchControlsFade(
 private fun WatchControlsOverlay(
     song: Song,
     isPlaying: Boolean,
+    isLoading: Boolean = false,
     playPauseLabel: String,
     positionMs: Long,
     durationMs: Long,
@@ -788,8 +815,18 @@ private fun WatchControlsOverlay(
     // While the thumb is held the bar follows the finger, not the
     // polled position; the seek lands when it is let go.
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
-    val playedFraction = if (durationMs > 0L) {
-        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    // Until the player reports a duration (it is 0 while buffering),
+    // the song's stated length stands in for display, so the seek row
+    // reads 0:00 / 4:32 instead of a stuck-looking 0:00 / 0:00. The
+    // slider itself stays disabled until the real duration lands,
+    // since a seek needs the player's own clock.
+    val shownDurationMs = if (durationMs > 0L) {
+        durationMs
+    } else {
+        statedDurationMs(song.durationText)
+    }
+    val playedFraction = if (shownDurationMs > 0L) {
+        (positionMs.toFloat() / shownDurationMs.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
@@ -897,12 +934,15 @@ private fun WatchControlsOverlay(
                     .clickable(role = Role.Button, onClick = onPlayPause),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = playPauseLabel,
-                    tint = Color.White,
-                    modifier = Modifier.size(40.dp),
-                )
+                // While buffering the spinner overlay stands here.
+                if (!isLoading) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = playPauseLabel,
+                        tint = Color.White,
+                        modifier = Modifier.size(40.dp),
+                    )
+                }
             }
             IconButton(onClick = onNext, enabled = hasNext) {
                 Icon(
@@ -919,7 +959,7 @@ private fun WatchControlsOverlay(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = formatWatchTime((shownFraction * durationMs).toLong()),
+                text = formatWatchTime((shownFraction * shownDurationMs).toLong()),
                 color = Color.White,
                 fontSize = 12.sp,
                 maxLines = 1,
@@ -974,7 +1014,7 @@ private fun WatchControlsOverlay(
                     .padding(horizontal = 8.dp),
             )
             Text(
-                text = formatWatchTime(durationMs),
+                text = formatWatchTime(shownDurationMs),
                 color = Color.White.copy(alpha = 0.8f),
                 fontSize = 12.sp,
                 maxLines = 1,
@@ -1158,6 +1198,14 @@ private fun WatchQualityRow(
 }
 
 /** A position or length as the seek bar reads it: 3:24, or 1:03:24 past the hour. */
+/** A stated "m:ss" / "h:mm:ss" length in ms, or 0 when unstated. */
+private fun statedDurationMs(text: String?): Long {
+    val parts = text?.trim()?.split(":")?.map { it.toIntOrNull() ?: return 0L }
+        ?: return 0L
+    if (parts.isEmpty() || parts.size > 3) return 0L
+    return parts.fold(0L) { total, part -> total * 60L + part } * 1_000L
+}
+
 private fun formatWatchTime(ms: Long): String {
     val totalSeconds = (ms.coerceAtLeast(0L) / 1_000L).toInt()
     val hours = totalSeconds / 3_600

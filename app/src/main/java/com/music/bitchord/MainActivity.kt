@@ -4210,6 +4210,7 @@ private fun BitChordApp(
                                         song = player.song,
                                         upNext = player.queue.drop(player.queueIndex + 1),
                                         isPlaying = player.isPlaying,
+                                        isLoading = playPauseBusy,
                                         showsPicture = player.song?.let { current ->
                                             current.isVideo &&
                                                 MusicOnlyPlayback.showsPicture(current.videoId)
