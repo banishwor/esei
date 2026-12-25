@@ -1,0 +1,162 @@
+# Video Tab — Module Map, Audit Guide, and Removal Guide
+
+This document exists so that any developer or AI agent can understand, audit,
+fix, omit, or delete Esei's Video tab without reading the whole codebase.
+It describes the feature as built in December 2026 on top of Esei
+(v1.11.2 base, upstream BitChord v1.11.1; upstream v1.12 merge pending at
+time of writing).
+
+## What the Video tab is
+
+- Bottom bar: Home · Explore · **Video** · Library · Search. Radio
+  ("Mixed for you") moved to a prominent card at the top of Explore.
+- Video tab is a native watch experience for any kind of video, not a
+  browser in the app. No comments, subscribe buttons, channel pages,
+  Shorts, avatars, or view counts — those were deliberately stripped.
+- Same design language as the rest of Esei. Wide 16:9 thumbnails inside
+  the Video tab only.
+- **Settings toggle:** Video tab can be turned off in Settings. Off =
+  classic Esei (Radio tab back, music-first). This is runtime omission;
+  no code removal needed to hide the feature.
+
+## Product rules (do not break these in fixes)
+
+1. **Watching from the Video tab never auto-saves/auto-downloads.**
+   Auto-save (50% listening) applies to the music side only. Manual
+   download is audio-only everywhere. Watching writes no video bytes.
+2. **Intent decides auto-save:** browsing the Video tab while a song
+   plays keeps auto-save counting. Deliberately watching (watch page or
+   PiP) pauses it. "Listen only" or closing PiP resumes it.
+3. **Presentation follows place:** music side uses the classic
+   BitChord-style player; Video tab uses the watch-page style. Same
+   track, place decides the look. "Listen only" converts to music
+   style everywhere and starts auto-save conversion.
+4. **Audio is the default mode.** No Audio/Video pill on the player.
+   Per-song switch lives in the song menu ("Watch video / Audio only"
+   presentation row, plus "Play video version / Play audio version"
+   recording swap).
+5. **Feed shelves, in order:** Most searched → Listen again →
+   From your subscriptions (mixed, newest first, signed-in only) →
+   New Manipuri songs → New Hindi songs → New English songs.
+   Hindi/English defaults are fill-only: they show while personal
+   shelves are thin and drop away as personal shelves grow. Manipuri
+   default stays longest and always comes before Hindi/English.
+6. **Default shelf filters (all three languages):** Videos only,
+   uploaded within the last month, longer than 1 minute and at most
+   10 minutes, no Shorts/compilations, up to 20 cards, backup seed
+   query if the first answer is thin. Seeds: "Manipur Song" /
+   "Manipuri song" backup; Hindi/English seeds must be quality-tested.
+7. **Watch page:** pinned player, title, Listen only, like / download
+   (audio) / playlist / share, Up next with YouTube-style autoplay even
+   if music AutoPlay is off. Picture continues after leaving the watch
+   page; mini-player tap returns to the watch page; global Audio/Video
+   setting is never flipped by watching. Back from watch page shows
+   PiP-style mini window, not the Now Playing pill.
+
+## Files owned by the Video tab (delete these to remove the feature)
+
+Core:
+- `app/src/main/java/com/music/bitchord/data/VideoFeed.kt` — shelf
+  assembly rules (order, caps, seeds, dedupe). Pure and unit-tested.
+- `sharedUi/src/jvmSharedMain/kotlin/com/music/bitchord/ui/screens/VideoScreen.kt`
+  — Video tab feed screen.
+- `app/src/main/java/com/music/bitchord/ui/screens/VideoWatchScreen.kt`
+  — watch page.
+- `app/src/main/java/com/music/bitchord/ui/screens/VideoSearchScreen.kt`
+  — Video tab search.
+- `app/src/main/java/com/music/bitchord/ui/screens/WatchUpNext.kt`
+  — Up next list.
+
+Tests:
+- `app/src/test/java/com/music/bitchord/VideoFeedTest.kt`
+- `app/src/test/java/com/music/bitchord/VideoShelfDedupeTest.kt`
+- `app/src/test/java/com/music/bitchord/download/AutoSaveOriginTest.kt`
+- `app/src/test/java/com/music/bitchord/download/AutoSaveSessionTest.kt`
+- `app/src/test/java/com/music/bitchord/playback/MusicOnlyConversionTest.kt`
+- `app/src/test/java/com/music/bitchord/playback/PresentationMenuTest.kt`
+- `app/src/test/java/com/music/bitchord/SearchHistoryCountTest.kt`
+
+Related but **not** Video-tab-owned (keep if removing Video tab):
+- `MusicVideoPlayer.kt`, `MusicVideoLayout.kt`, `AudioVideoMode.kt` —
+  classic music-player video presentation; predates the tab.
+- `PlaybackSpeed.kt` — general player feature.
+- `ListenTogether.kt` blank-URL fix — general crash fix.
+- Emulator screenshot workflow (`.github/workflows/ui-screenshots.yml`,
+  `tools/ui-screenshots.sh`) — general test tooling.
+
+## Hooks in shared files (unwire these to remove the feature)
+
+Removing the tab cleanly means reverting the Video-related parts of:
+- `MainActivity.kt` — bottom-bar tab list (Video replaces Radio),
+  watch/PiP presentation routing, mini-player behaviour.
+- `ui/MainViewModel.kt` — feed loading, shelf state, search-count
+  recording, watch queue.
+- `playback/PlaybackService.kt` — watch-context latch, auto-save
+  pause/resume hooks. **Careful:** AutoSave hooks and the stall
+  watchdog also live here and must survive.
+- `playback/MusicOnlyPlayback.kt` — presentation override latch.
+- `download/AutoSave.kt` — origin gate (Video-tab plays excluded).
+- `data/settings/AppSettings.kt` — Video tab on/off setting.
+- `data/settings/SearchHistory.kt` — search-term count tracking
+  (forward-only; counts start from the build that added them).
+- `ui/screens/SettingsSheet.kt` — Video tab toggle row.
+- `ui/components/SongActionsMenu.kt` — "Watch video / Audio only" and
+  "Listen only" rows.
+- `sharedUi/.../ui/screens/ExploreScreen.kt` — Radio card at top
+  (keep the card if Radio should stay reachable without the tab).
+- `shared/.../data/model/Models.kt`, `SearchHistoryEntity.kt` —
+  video flags / count fields.
+- `sharedUi/.../ui/icons/BitChordIcons.kt` — Video tab icon.
+- Strings: `video_*` keys in `app/src/main/res/values/strings.xml`
+  and locale files; keep locale parity (English-fill gaps).
+
+## Three ways to omit/remove
+
+1. **Runtime omit (no code change):** Settings → Video tab off.
+   Classic Esei returns; history/settings are kept, turning it back
+   on restores everything.
+2. **Code removal:** delete owned files above, unwire hooks, restore
+   Radio as a bottom tab (or keep the Explore card), remove `video_*`
+   strings, run full unit tests. Expected effort: one careful slice.
+3. **Hard reset:** git tag `pre-video-tab` (commit `7011dde0`) is the
+   mark point before any Video tab addition: v1.11.2/code 48 plus the
+   song-menu presentation fix. Reverting main to this tag removes the
+   Video tab and everything built after it, including general fixes —
+   prefer option 2 unless the whole era must go.
+
+## Audit guide (for a third-party agent auditing only this layer)
+
+Scope: owned files + hooks listed above. Check, in priority order:
+1. Auto-save rules: Video-tab watching never saves; browsing keeps
+   counting; Listen only / PiP close resumes; Video tab off = classic
+   behaviour, pause logic inactive.
+2. Download rules: manual download audio-only from every entry point;
+   no video bytes written by watching/PiP; encrypted download path is
+   the only route (no MediaStore/plaintext).
+3. Presentation: place decides style; global Audio/Video setting never
+   flipped by watching; mini-player tap returns to watch page.
+4. Feed: shelf order, default filters (last month, 1–10 min), fill-only
+   Hindi/English, subscriptions signed-in only, dedupe across shelves,
+   loading spinner visible while shelves load.
+5. Watch page: Up next autoplay, quality switch keeps position,
+   buffering spinner centred with play/pause, PiP picture fills window,
+   landscape controls reachable, back behaviour.
+6. Guardrails that must survive any fix: encrypted downloads, 50%
+   auto-save, storage cap, offline launch, playlists without an
+   account, update checker points only to banishwor/esei, Discord
+   stays out of Settings, Audio default, no player pill.
+
+Known deliberate omissions (not bugs): comments, subscribe/channel
+pages, Shorts, view counts/ages/avatars (not in data), data/Wi-Fi
+guard setting. Comments and subscriptions-as-shelf were approved as
+later additions; subscriptions shelf is in scope, comments are not yet.
+
+## Process notes
+
+- One PR per slice; CI unit tests + build green before merge; emulator
+  screenshots at milestones; phone test is the real proof for feel.
+- Upstream merges: Video files are fork-only and upstream does not
+  touch them; conflicts concentrate in shared hook files and locales.
+  Keep internal names stable; stay out of upstream-hot files where
+  possible (e.g. GlassNavBar).
+- Release notes are Esei-first and never name individuals.
