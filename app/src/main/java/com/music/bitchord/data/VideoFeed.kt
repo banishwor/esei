@@ -28,11 +28,24 @@ object VideoFeed {
     /** Bani's seed for the default shelf, Videos filter, last month. */
     const val DEFAULT_QUERY = "Manipur Song"
 
-    /** Asked only when the last-month answer is thin; all-time. */
+    /**
+     * Asked only when the last-month answer is thin. Same last-month
+     * window as the seed (see [backupQuery]): the backup widens the
+     * wording, never the date — an all-time answer would refill the
+     * "New Manipuri songs" shelf with old uploads, and a short shelf
+     * is fine.
+     */
     const val BACKUP_QUERY = "Manipuri song"
 
     /** Fewer playable defaults than this and the backup query is asked too. */
     const val THIN_DEFAULT = 5
+
+    /**
+     * Bani's cap for the default Manipur shelf: songs only, ten
+     * minutes at most. This shelf alone carries the cap — the Video
+     * tab's own search and the channel shelf keep every length.
+     */
+    const val DEFAULT_MAX_SECONDS = 10 * 60
 
     /** Cards per personal shelf; the last-played shelf is five by definition. */
     const val MOST_SEARCHED_LIMIT = 10
@@ -53,18 +66,30 @@ object VideoFeed {
      * query text, as it does on youtube.com. [today] is ISO `yyyy-MM-dd`,
      * passed in so this stays pure and testable.
      */
-    fun defaultQuery(today: String): String {
+    fun defaultQuery(today: String): String = lastMonthQuery(DEFAULT_QUERY, today)
+
+    /** The backup seed under the same last-month window; see [BACKUP_QUERY]. */
+    fun backupQuery(today: String): String = lastMonthQuery(BACKUP_QUERY, today)
+
+    private fun lastMonthQuery(seed: String, today: String): String {
         val (year, month, day) = today.split("-").map { it.toInt() }
         // One calendar month back, clamped by construction: the operator
         // only needs the month boundary, not an exact day count.
         val fromYear = if (month == 1) year - 1 else year
         val fromMonth = if (month == 1) 12 else month - 1
         val fromDay = minOf(day, 28)
-        return "$DEFAULT_QUERY after:%04d-%02d-%02d".format(fromYear, fromMonth, fromDay)
+        return "$seed after:%04d-%02d-%02d".format(fromYear, fromMonth, fromDay)
     }
 
-    /** Whether [songs] are too few to stand as the default shelf alone. */
-    fun isThin(songs: List<Song>): Boolean = playableVideos(songs).size < THIN_DEFAULT
+    /**
+     * Whether [songs] are too few to stand as the default shelf
+     * alone. Counted after the ten-minute cap and by distinct
+     * upload, so a page of long compilations — or five copies of
+     * one song — still asks the backup query instead of standing
+     * as a shelf that then filters down to almost nothing.
+     */
+    fun isThin(songs: List<Song>): Boolean =
+        defaultVideos(songs).distinctBy { it.videoId }.size < THIN_DEFAULT
 
     /**
      * The feed, in order. Any source may be empty — a fresh install has
@@ -79,9 +104,13 @@ object VideoFeed {
      * and a confirmed video of unknown length are all left off rather
      * than presented as videos. Ranking among the confirmed is the
      * personal ranking, untouched. [recent] is last-played, newest
-     * first. [defaults] is the seed
-     * search's video rows, backup rows already appended by the caller
-     * when the last-month answer was thin.
+     * first. [defaults] is the seed search's video rows, backup rows
+     * already appended by the caller when the last-month answer was
+     * thin; the default shelf keeps songs only — stated length over
+     * a minute and at most [DEFAULT_MAX_SECONDS] — so long
+     * compilations and full-programme uploads stay off it. The cap
+     * is this shelf's alone: personal shelves keep what the user
+     * actually searched and played, at any length.
      */
     fun assemble(
         mostSearched: List<SearchHistoryEntity>,
@@ -102,7 +131,7 @@ object VideoFeed {
                 MOST_SEARCHED_LIMIT,
             ),
             shelf(recentTitle, confirmedVideos(recent), RECENT_LIMIT),
-            shelf(defaultTitle, playableVideos(defaults), DEFAULT_LIMIT),
+            shelf(defaultTitle, defaultVideos(defaults), DEFAULT_LIMIT),
         )
         // Shorts and non-videos are filtered before this call (see
         // playableVideos and shelf), personal shelves are already first,
@@ -256,6 +285,19 @@ object VideoFeed {
     /** Seed-search rows that belong on the feed: video uploads, no Shorts. */
     private fun playableVideos(songs: List<Song>): List<Song> =
         songs.filter { it.isVideo && isPlayableHere(it) }
+
+    /**
+     * Default-shelf rows: playable videos of stated, song length —
+     * at most [DEFAULT_MAX_SECONDS]. A row stating no duration
+     * drops here even though [playableVideos] keeps it elsewhere:
+     * with no stated length there is no way to know it is a song
+     * and not the hour-long compilation the cap exists to keep
+     * off this shelf.
+     */
+    private fun defaultVideos(songs: List<Song>): List<Song> =
+        playableVideos(songs).filter { song ->
+            durationSeconds(song.durationText)?.let { it <= DEFAULT_MAX_SECONDS } ?: false
+        }
 
     /**
      * Personal rows that belong on the feed: confirmed video uploads of

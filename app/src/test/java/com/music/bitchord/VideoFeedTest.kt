@@ -116,14 +116,45 @@ class VideoFeedTest {
                 song("short", duration = "0:45"),
                 song("catalogue", isVideo = false),
                 song("podcast", isPodcast = true),
-                song("unknown-length", duration = null),
                 song("video"),
             ),
         )
         assertEquals(
-            listOf("unknown-length", "video"),
+            listOf("video"),
             shelves.single().items.map { it.videoId },
         )
+    }
+
+    @Test
+    fun defaultShelfCapsAtTenMinutesSongsOnly() {
+        val shelves = assemble(
+            defaults = listOf(
+                song("just-over-a-minute", duration = "1:01"),
+                song("ten-minutes", duration = "10:00"),
+                song("ten-oh-one", duration = "10:01"),
+                song("compilation", duration = "1:02:03"),
+                // No stated length cannot be shown to be a song, so
+                // it stays off this shelf even though a stated
+                // video of unknown length stands in video search.
+                song("unknown-length", duration = null),
+            ),
+        )
+        assertEquals(
+            listOf("just-over-a-minute", "ten-minutes"),
+            shelves.single().items.map { it.videoId },
+        )
+    }
+
+    @Test
+    fun personalShelvesHaveNoTenMinuteCap() {
+        // The cap is the default shelf's alone: what the user
+        // searched and played stands at any length.
+        val shelves = assemble(
+            mostSearched = listOf(entity("long-searched", duration = "25:00")),
+            recent = listOf(song("long-played", duration = "25:00")),
+        )
+        assertEquals(listOf("long-searched"), shelves[0].items.map { it.videoId })
+        assertEquals(listOf("long-played"), shelves[1].items.map { it.videoId })
     }
 
     @Test
@@ -173,6 +204,17 @@ class VideoFeedTest {
         assertTrue(!VideoFeed.isThin((1..5).map { song("v$it") }))
         // Shorts don't count toward standing alone.
         assertTrue(VideoFeed.isThin((1..9).map { song("s$it", duration = "0:30") }))
+        // Neither do uploads over the ten-minute cap, rows with no
+        // stated length, or repeats of one song: the backup query
+        // is asked rather than the shelf filtering down to nothing.
+        assertTrue(VideoFeed.isThin((1..9).map { song("l$it", duration = "45:00") }))
+        assertTrue(VideoFeed.isThin((1..9).map { song("u$it", duration = null) }))
+        assertTrue(VideoFeed.isThin((1..9).map { song("same") }))
+        assertTrue(
+            !VideoFeed.isThin(
+                (1..5).map { song("v$it") } + (1..9).map { song("l$it", duration = "45:00") },
+            ),
+        )
     }
 
     @Test
@@ -313,12 +355,15 @@ class VideoFeedTest {
                 song("podcast", isPodcast = true),
                 song("video1"),
                 song("video2", duration = null),
+                song("long-video", duration = "45:00"),
             ),
         )
         // Audio-only, Short and podcast rows drop even though the
         // Videos filter was asked; repeats keep the first copy; a
-        // stated video with no duration still stands.
-        assertEquals(listOf("video1", "video2"), results.map { it.videoId })
+        // stated video with no duration still stands. No duration
+        // cap here — the ten-minute rule is the Manipur shelf's
+        // alone, and a long upload the user searched for stands.
+        assertEquals(listOf("video1", "video2", "long-video"), results.map { it.videoId })
         // Video origin on every row: playing from video search must
         // never auto-save or bank listening.
         assertTrue(results.all { it.playbackSourceType == PlaybackSourceType.VIDEO })
@@ -329,5 +374,14 @@ class VideoFeedTest {
     fun defaultQueryIsLastMonth() {
         assertEquals("Manipur Song after:2026-11-24", VideoFeed.defaultQuery("2026-12-24"))
         assertEquals("Manipur Song after:2025-12-28", VideoFeed.defaultQuery("2026-01-31"))
+    }
+
+    @Test
+    fun backupQueryKeepsTheLastMonthWindow() {
+        // The backup widens the wording only: same after: boundary as
+        // the seed, so a thin month stays a short shelf instead of
+        // refilling with all-time uploads.
+        assertEquals("Manipuri song after:2026-11-24", VideoFeed.backupQuery("2026-12-24"))
+        assertEquals("Manipuri song after:2025-12-28", VideoFeed.backupQuery("2026-01-31"))
     }
 }

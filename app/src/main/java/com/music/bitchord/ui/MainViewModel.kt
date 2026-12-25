@@ -1948,8 +1948,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Phase 1B feed assembly. Personal sources are local and instant;
      * the default shelf is one seed search (Videos filter, last month),
-     * with the all-time backup query asked only when that answer is
-     * thin. A failed seed search still leaves the personal shelves
+     * with the backup wording asked — under the same last-month
+     * window — only when that answer is thin. A failed seed search still leaves the personal shelves
      * standing; only a feed with nothing at all is an error.
      */
     private suspend fun fetchVideo() {
@@ -1958,7 +1958,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .getOrDefault(emptyList())
         var defaults = videoSearch(VideoFeed.defaultQuery(LocalDate.now().toString()))
         if (VideoFeed.isThin(defaults)) {
-            defaults = defaults + videoSearch(VideoFeed.BACKUP_QUERY)
+            defaults = defaults + videoSearch(VideoFeed.backupQuery(LocalDate.now().toString()))
         }
         val shelves = VideoFeed.assemble(
             mostSearched = mostSearched,
