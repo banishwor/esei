@@ -316,6 +316,8 @@
 <string name="mood_work_line">Steady instrumentals to get things done.</string>
 <string name="video_quality">Video quality</string>
 <string name="video_quality_auto">Auto</string>
+<string name="video_quality_wifi">Wi-Fi</string>
+<string name="video_quality_mobile_data">モバイルデータ</string>
 <string name="mix_view_bars">%1$d Bars</string>
 <string name="mix_view_one_bar">1 Bar</string>
 <string name="mix_view_seconds">%1$d sec</string>

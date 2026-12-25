@@ -158,6 +158,11 @@ object MusicVideoEngine {
             AppSettings.preferMusicOnly.drop(1).collect { refresh() }
         }
         scope.launch {
+            // The remembered pick is per kind of connection, so crossing
+            // between metered and unmetered can change the cap mid-video.
+            AppSettings.meteredConnection.drop(1).collect { onConnectionChanged() }
+        }
+        scope.launch {
             // A held video that found no audio version settles as itself
             // without a media item change, so its picture is asked for here.
             MusicOnlyPlayback.pictureChanges.drop(1).collect { refresh() }
@@ -180,6 +185,10 @@ object MusicVideoEngine {
     val quality: StateFlow<MusicVideoQualityUi> = _quality.asStateFlow()
 
     private var prefs: android.content.SharedPreferences? = null
+
+    /** The remembered picks, one per kind of connection; null is Auto. */
+    private var heldUnmetered: Int? = null
+    private var heldMetered: Int? = null
 
     /** What the loaded stream was asked for, so a failed high one can step down once. */
     private var loadedCap = 0
@@ -339,9 +348,48 @@ object MusicVideoEngine {
         val app = view.context.applicationContext
         if (prefs == null) {
             prefs = app.getSharedPreferences("music_video", Context.MODE_PRIVATE).also { stored ->
-                val held = stored.getInt(KEY_QUALITY, 0).takeIf { it > 0 }
-                TrackLog.i(TAG, "video: held quality read as ${held?.let { "${it}p" } ?: "auto"}")
-                _quality.value = _quality.value.copy(held = held)
+                // One pick used to cover both kinds of connection. It
+                // migrates to both sides, so nobody loses their choice;
+                // the split keys store 0 for an explicit Auto, which is
+                // how "never picked" stays apart from "picked Auto".
+                val legacy = stored.getInt(KEY_QUALITY, 0).takeIf { it > 0 }
+                val (unmetered, metered) = VideoQualityMemory.migrated(
+                    legacy = legacy,
+                    unmetered = if (stored.contains(KEY_QUALITY_UNMETERED)) {
+                        stored.getInt(KEY_QUALITY_UNMETERED, 0).takeIf { it > 0 }
+                    } else {
+                        null
+                    },
+                    metered = if (stored.contains(KEY_QUALITY_METERED)) {
+                        stored.getInt(KEY_QUALITY_METERED, 0).takeIf { it > 0 }
+                    } else {
+                        null
+                    },
+                    unmeteredStored = stored.contains(KEY_QUALITY_UNMETERED),
+                    meteredStored = stored.contains(KEY_QUALITY_METERED),
+                )
+                heldUnmetered = unmetered
+                heldMetered = metered
+                if (legacy != null) {
+                    stored.edit()
+                        .putInt(KEY_QUALITY_UNMETERED, unmetered ?: 0)
+                        .putInt(KEY_QUALITY_METERED, metered ?: 0)
+                        .remove(KEY_QUALITY)
+                        .apply()
+                }
+                val onMetered = AppSettings.meteredConnection.value == true
+                TrackLog.i(
+                    TAG,
+                    "video: held quality read as unmetered " +
+                        "${unmetered?.let { "${it}p" } ?: "auto"}, metered " +
+                        "${metered?.let { "${it}p" } ?: "auto"}",
+                )
+                _quality.value = _quality.value.copy(
+                    held = VideoQualityMemory.held(onMetered, unmetered, metered),
+                    heldUnmetered = unmetered,
+                    heldMetered = metered,
+                    metered = onMetered,
+                )
             }
         }
         val exo = ensurePlayer(app)
@@ -418,30 +466,70 @@ object MusicVideoEngine {
     }
 
     /**
-     * Holds the picture at [height] from now on, or lets it choose with null —
-     * the web player's quality box. The playing video switches at the moment
-     * the audio is at, without dropping the picture it already has: the old
+     * Holds the picture at [height] on this kind of connection from now on,
+     * or lets it choose with null — the web player's quality box. The other
+     * connection's pick is untouched: 720p on Wi-Fi and Auto on mobile data
+     * are different lives. The playing video switches at the moment the
+     * audio is at, without dropping the picture it already has: the old
      * stream keeps playing while the new one resolves, so the switch is a
      * change of sharpness, not a blank, a thumbnail flash and a jump.
      */
     fun setQuality(height: Int?) {
-        prefs?.edit()?.apply {
-            if (height == null) remove(KEY_QUALITY) else putInt(KEY_QUALITY, height)
-        }?.apply()
-        _quality.value = _quality.value.copy(held = height)
+        val metered = AppSettings.meteredConnection.value == true
+        if (metered) heldMetered = height else heldUnmetered = height
+        prefs?.edit()
+            ?.putInt(if (metered) KEY_QUALITY_METERED else KEY_QUALITY_UNMETERED, height ?: 0)
+            ?.apply()
+        _quality.value = _quality.value.copy(
+            held = height,
+            heldUnmetered = heldUnmetered,
+            heldMetered = heldMetered,
+            metered = metered,
+        )
         val id = loadedId ?: return
         streams.remove(id)
         stepDown.remove(id)
         load(id, keepPicture = true)
     }
 
-    /** The height asked for: the held one, else what Auto opens at for this connection. */
-    private fun capFor(videoId: String): Int {
-        val metered = AppSettings.meteredConnection.value == true
-        val auto = if (metered) METERED_HEIGHT else AUTO_HEIGHT
-        val held = _quality.value.held ?: return auto
-        return if (videoId in stepDown) minOf(held, AUTO_HEIGHT) else held
+    /**
+     * The connection crossed between metered and unmetered: the other
+     * remembered pick takes over, and the picture reloads only when that
+     * actually changes the cap — a switch between two Auto defaults that
+     * land on the same height, or a held pick equal on both sides, costs
+     * no re-resolve. Going offline reloads nothing; the reconnect decides.
+     */
+    private fun onConnectionChanged() {
+        val metered = AppSettings.meteredConnection.value
+        val onMetered = metered == true
+        _quality.value = _quality.value.copy(
+            held = VideoQualityMemory.held(onMetered, heldUnmetered, heldMetered),
+            heldUnmetered = heldUnmetered,
+            heldMetered = heldMetered,
+            metered = onMetered,
+        )
+        if (metered == null || surfaces.isEmpty()) return
+        val id = loadedId ?: return
+        if (capFor(id) == loadedCap) return
+        TrackLog.i(
+            TAG,
+            "video: connection now ${if (onMetered) "metered" else "unmetered"}, " +
+                "re-asking picture at cap ${capFor(id)}p",
+            about = id,
+        )
+        streams.remove(id)
+        load(id, keepPicture = true)
     }
+
+    /** The height asked for: this connection's held pick, else its Auto height. */
+    private fun capFor(videoId: String): Int = VideoQualityMemory.cap(
+        metered = AppSettings.meteredConnection.value == true,
+        unmetered = heldUnmetered,
+        meteredHeld = heldMetered,
+        stepDown = videoId in stepDown,
+        autoUnmetered = AUTO_HEIGHT,
+        autoMetered = METERED_HEIGHT,
+    )
 
     /** A refusal from googlevideo itself, as opposed to a decoder or network failure. */
     private fun isRefusal(error: PlaybackException): Boolean =
@@ -779,6 +867,8 @@ object MusicVideoEngine {
     private const val AUTO_HEIGHT = 1080
     private const val METERED_HEIGHT = 480
     private const val KEY_QUALITY = "quality"
+    private const val KEY_QUALITY_UNMETERED = "quality_unmetered"
+    private const val KEY_QUALITY_METERED = "quality_metered"
 
     /** The same as the audio's: googlevideo's ways of refusing a URL. */
     private val REFUSAL_CODES = setOf(403, 404, 410)
@@ -938,4 +1028,51 @@ internal object QualitySwitch {
      */
     fun landingPositionMs(audioPositionMs: Long, seekLeadMs: Long, playing: Boolean): Long =
         (audioPositionMs.coerceAtLeast(0L) + if (playing) seekLeadMs.coerceAtLeast(0L) else 0L)
+}
+
+/**
+ * Which remembered video-quality pick applies, kept pure so the split is
+ * test-pinned: one pick per kind of connection, metered rather than
+ * literally Wi-Fi — a tethered hotspot is Wi-Fi that costs money, the same
+ * test the audio ceilings make.
+ */
+internal object VideoQualityMemory {
+
+    /** The pick for the connection in hand; null is Auto. */
+    fun held(metered: Boolean, unmetered: Int?, meteredHeld: Int?): Int? =
+        if (metered) meteredHeld else unmetered
+
+    /**
+     * The height asked for: the held pick, else Auto for this connection.
+     * A video whose held height would not decode here steps down to the
+     * unmetered Auto height, as before the split.
+     */
+    fun cap(
+        metered: Boolean,
+        unmetered: Int?,
+        meteredHeld: Int?,
+        stepDown: Boolean,
+        autoUnmetered: Int,
+        autoMetered: Int,
+    ): Int {
+        val held = held(metered, unmetered, meteredHeld)
+            ?: return if (metered) autoMetered else autoUnmetered
+        return if (stepDown) minOf(held, autoUnmetered) else held
+    }
+
+    /**
+     * The old single pick, spread over both sides. A side already stored
+     * (including an explicit Auto) wins over the legacy value, so clearing
+     * one side can never be resurrected by it.
+     */
+    fun migrated(
+        legacy: Int?,
+        unmetered: Int?,
+        metered: Int?,
+        unmeteredStored: Boolean,
+        meteredStored: Boolean,
+    ): Pair<Int?, Int?> = Pair(
+        if (unmeteredStored) unmetered else legacy,
+        if (meteredStored) metered else legacy,
+    )
 }

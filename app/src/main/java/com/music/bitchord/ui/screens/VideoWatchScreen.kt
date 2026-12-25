@@ -104,6 +104,8 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.sharedui.resources.Res
 import com.music.bitchord.sharedui.resources.video_quality
 import com.music.bitchord.sharedui.resources.video_quality_auto
+import com.music.bitchord.sharedui.resources.video_quality_mobile_data
+import com.music.bitchord.sharedui.resources.video_quality_wifi
 import com.music.bitchord.ui.components.PAGE_GUTTER
 import com.music.bitchord.ui.player.AndroidMusicVideo
 import com.music.bitchord.ui.player.PlayerPlatform
@@ -1139,8 +1141,10 @@ private fun WatchQualityBox(onClick: () -> Unit) {
 
 /**
  * The quality list: Auto, then every height this video offers, the
- * one playing marked. Picking one holds it from now on — for the
- * next video too, where that video has it.
+ * one playing marked. Picking one holds it on this kind of connection
+ * from now on — for the next video too, where that video has it. Both
+ * remembered picks are named under the title, so the split is visible
+ * rather than magic.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1161,6 +1165,16 @@ private fun WatchQualitySheet(onDismiss: () -> Unit) {
                 text = sharedStringResource(Res.string.video_quality),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+            val auto = sharedStringResource(Res.string.video_quality_auto)
+            Text(
+                text = sharedStringResource(Res.string.video_quality_wifi) + " " +
+                    (quality.heldUnmetered?.let { "${it}p" } ?: auto) + " · " +
+                    sharedStringResource(Res.string.video_quality_mobile_data) + " " +
+                    (quality.heldMetered?.let { "${it}p" } ?: auto),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
             // Bounded and scrollable: fullscreen is landscape, where a

@@ -206,8 +206,14 @@ private val NoVideoQuality = MutableStateFlow(MusicVideoQualityUi())
 data class MusicVideoQualityUi(
     /** Every height the loaded video offers, largest first. */
     val heights: List<Int> = emptyList(),
-    /** The listener's pick, or null for Auto. */
+    /** The listener's pick for the connection in hand, or null for Auto. */
     val held: Int? = null,
+    /** The pick remembered for an unmetered connection, or null for Auto. */
+    val heldUnmetered: Int? = null,
+    /** The pick remembered for a metered connection, or null for Auto. */
+    val heldMetered: Int? = null,
+    /** Whether the connection in hand is metered, so [held] is [heldMetered]. */
+    val metered: Boolean = false,
     /** The height actually on screen. */
     val activeHeight: Int? = null,
 )
