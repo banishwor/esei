@@ -17,6 +17,7 @@ import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.TopPicks
 import com.music.bitchord.data.VideoFeed
+import com.music.bitchord.data.VideoYouTubeSearch
 import com.music.bitchord.data.AppleArtistPhotos
 import com.music.bitchord.data.model.ArtistRef
 import com.music.bitchord.data.model.TopPick
@@ -2119,15 +2120,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Search from inside the Video tab: one Videos-filter search,
-     * kept strictly to video rows by [VideoFeed.searchResults], each
-     * stamped with the Video origin so a tap opens the watch page
-     * with no auto-save and no listening bank. Nothing is recorded —
-     * no history entry, no count — so the main Search tab and the
-     * feed's most-searched shelf never hear about it. A newer query
-     * cancels the older fetch, and only the fetch still wanted may
-     * land. A failed search says so, unlike a shelf, because here
-     * the search is the whole page.
+     * Search from inside the Video tab: plain youtube.com search
+     * ([VideoYouTubeSearch]) — the Video tab is full YouTube, the
+     * rest of the app is YouTube Music, and the Music Videos filter
+     * buried non-music uploads. Rows are kept strictly to videos by
+     * [VideoFeed.searchResults], each stamped with the Video origin
+     * so a tap opens the watch page with no auto-save and no
+     * listening bank. Nothing is recorded — the ask is anonymous
+     * and no history entry or count is written — so the main Search
+     * tab and the feed's most-searched shelf never hear about it. A
+     * newer query cancels the older fetch, and only the fetch still
+     * wanted may land. A failed search says so, unlike a shelf,
+     * because here the search is the whole page.
      */
     fun searchVideos(rawQuery: String) {
         val query = rawQuery.trim()
@@ -2135,15 +2139,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _videoSearch.value = VideoSearch(query = query, loading = true)
         videoSearchJob?.cancel()
         videoSearchJob = viewModelScope.launch {
-            val answer = YtMusicRepository.search(query, SearchFilter.VIDEOS)
+            val answer = VideoYouTubeSearch.search(query)
             if (_videoSearch.value?.query != query) return@launch
             _videoSearch.value = answer.fold(
-                onSuccess = { results ->
+                onSuccess = { songs ->
                     VideoSearch(
                         query = query,
-                        songs = VideoFeed.searchResults(
-                            results.filterIsInstance<SearchResult.Track>().map { it.song },
-                        ),
+                        songs = VideoFeed.searchResults(songs),
                     )
                 },
                 onFailure = { VideoSearch(query = query, failed = true) },

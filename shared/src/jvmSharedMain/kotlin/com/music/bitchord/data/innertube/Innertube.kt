@@ -99,8 +99,9 @@ object Innertube {
     private const val WEB_REMIX_CLIENT_ID = "67"
 
     /**
-     * The plain youtube.com client, for [webNext] only. Kept in step with the
-     * WEB entry in [PlayerClient]; `next` is lenient about an old version.
+     * The plain youtube.com client, for [webNext] and [webSearch] only.
+     * Kept in step with the WEB entry in [PlayerClient]; both endpoints
+     * are lenient about an old version.
      */
     private const val WEB_CLIENT_VERSION = "2.20260708.00.00"
     private const val WEB_CLIENT_ID = "1"
@@ -677,8 +678,34 @@ object Innertube {
      * two, because a miss here only costs a clip starting at a guessed point,
      * and the answer is around half a megabyte.
      */
-    suspend fun webNext(videoId: String): JsonObject = withRetry(attempts = 2) {
-        client.post("$YOUTUBE_ORIGIN/youtubei/v1/next") {
+    suspend fun webNext(videoId: String): JsonObject = webPost("next") {
+        put("videoId", videoId)
+    }
+
+    /**
+     * youtube.com's own search answer for [query], asked as the plain
+     * WEB client rather than YouTube Music.
+     *
+     * For the Video tab only, which is full YouTube while the rest of
+     * the app is YouTube Music: the Music Videos filter buries or
+     * misses non-music uploads. The `params` are youtube.com's own
+     * "Type: Video" search filter, so channels and playlists are not
+     * asked for in the first place. Anonymous like [webNext] — no
+     * cookie, so the query never lands in the account's search
+     * history. Parsing and the Video tab's guards live with the tab
+     * (VideoYouTubeSearch); this is only the wire call.
+     */
+    suspend fun webSearch(query: String): JsonObject = webPost("search") {
+        put("query", query)
+        put("params", "EgIQAQ==")
+    }
+
+    /** One anonymous plain-youtube.com POST as the WEB client. */
+    private suspend fun webPost(
+        endpoint: String,
+        fields: JsonObjectBuilder.() -> Unit,
+    ): JsonObject = withRetry(attempts = 2) {
+        client.post("$YOUTUBE_ORIGIN/youtubei/v1/$endpoint") {
             contentType(ContentType.Application.Json)
             parameter("prettyPrint", "false")
             header("User-Agent", WEB_USER_AGENT)
@@ -697,7 +724,7 @@ object Innertube {
                             put("gl", currentRegion)
                         }
                     }
-                    put("videoId", videoId)
+                    fields()
                 },
             )
         }.body<JsonObject>()
