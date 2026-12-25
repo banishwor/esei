@@ -1791,4 +1791,6 @@
     <string name="playback_mode_subtitle">Audio plays the track without loading any video. Video shows the music video picture. The choice is remembered. For one song, use Watch video or Audio only in its menu.</string>
     <string name="fullscreen">Pantalla completa</string>
     <string name="exit_fullscreen">Salir de pantalla completa</string>
+    <string name="video_tab">Video tab</string>
+    <string name="video_tab_subtitle">Off brings back the classic Radio tab and hides Video</string>
 </resources>

@@ -642,6 +642,27 @@ private fun BitChordApp(
     var videoSearchDraft by rememberSaveable { mutableStateOf("") }
     var videoSearchFresh by rememberSaveable { mutableStateOf(false) }
     val videoSearchListState = rememberLazyListState()
+    // Settings toggle, on by default. Off is the classic music-first
+    // layout: slot 2 is the Radio tab again and every Video surface
+    // (feed, video search, watch page, return pill) stands down.
+    // History and the full player's picture are untouched.
+    val videoTabEnabled by AppSettings.videoTabEnabled.collectAsStateWithLifecycle()
+    LaunchedEffect(videoTabEnabled) {
+        if (!videoTabEnabled) {
+            showWatchPage = false
+            showVideoSearch = false
+            // Same clear as Back to the feed: draft, fresh-entry flag,
+            // scroll and the ViewModel answer (cancelling any query
+            // still in flight) all go, so re-enabling and opening
+            // search fresh cannot resurrect stale rows under an
+            // empty field. Music history is untouched.
+            videoSearchDraft = ""
+            videoSearchFresh = false
+            viewModel.clearVideoSearch()
+            launch { videoSearchListState.scrollToItem(0) }
+            // Fullscreen clears via the showWatchPage effect below.
+        }
+    }
     // The watch page full screen: the same surface grown to the whole
     // window, so the tab chrome (top bar, nav/mini-player bars) stands
     // down while it is up. Only ever true on the watch page itself.
@@ -1382,7 +1403,11 @@ private fun BitChordApp(
             else -> moodGenreListState
         }
         TAB_LIBRARY -> libraryListState
-        TAB_VIDEO -> if (showWatchPage) watchListState else videoListState
+        TAB_VIDEO -> when {
+            !videoTabEnabled -> mixesListState
+            showWatchPage -> watchListState
+            else -> videoListState
+        }
         else -> searchListState
     }
 
@@ -1400,6 +1425,7 @@ private fun BitChordApp(
         selectedTab == TAB_EXPLORE && showRadioPage -> MainViewModel.Feed.MIXES
         selectedTab == TAB_EXPLORE -> MainViewModel.Feed.EXPLORE
         selectedTab == TAB_LIBRARY -> MainViewModel.Feed.LIBRARY
+        selectedTab == TAB_VIDEO && !videoTabEnabled -> MainViewModel.Feed.MIXES
         selectedTab == TAB_VIDEO && !showWatchPage -> MainViewModel.Feed.VIDEO
         else -> null
     }
@@ -1511,11 +1537,18 @@ private fun BitChordApp(
     val queueLabel = stringResource(R.string.queue)
     val sharedLinkLabel = stringResource(R.string.shared_link)
     val openedFileLabel = stringResource(R.string.opened_file)
-    val tabs = remember(homeLabel, exploreLabel, videoLabel, libraryLabel, searchLabel) {
+    val tabs = remember(
+        homeLabel, exploreLabel, videoLabel, radioLabel, libraryLabel, searchLabel,
+        videoTabEnabled,
+    ) {
         listOf(
             BottomTab(homeLabel, BitChordIcons.Home),
             BottomTab(exploreLabel, BitChordIcons.TabExplore),
-            BottomTab(videoLabel, BitChordIcons.TabVideo),
+            if (videoTabEnabled) {
+                BottomTab(videoLabel, BitChordIcons.TabVideo)
+            } else {
+                BottomTab(radioLabel, BitChordIcons.TabRadio)
+            },
             BottomTab(libraryLabel, BitChordIcons.TabLibrary),
             BottomTab(searchLabel, BitChordIcons.TabSearch),
         )
@@ -2645,8 +2678,8 @@ private fun BitChordApp(
     // Polish: inside the Video tab while a watch video plays there is
     // no mini player — the picture is already here. It returns on any
     // other tab, where it is the only sign the video is still playing.
-    val onWatchPage = showWatchPage && selectedTab == TAB_VIDEO
-    val hideMiniPlayer = onWatchPage || (selectedTab == TAB_VIDEO &&
+    val onWatchPage = videoTabEnabled && showWatchPage && selectedTab == TAB_VIDEO
+    val hideMiniPlayer = onWatchPage || (videoTabEnabled && selectedTab == TAB_VIDEO &&
         player.song?.isVideoWatchRow == true && MusicOnlyPlayback.watchContextActive())
     val listPadding = PaddingValues(
         top = topBarContentPadding(),
@@ -3060,8 +3093,11 @@ private fun BitChordApp(
                     }
                     PlaybackSourceType.EXPLORE -> selectedTab = TAB_EXPLORE
                     PlaybackSourceType.VIDEO -> {
-                        viewModel.closeMoodGenre()
-                        selectedTab = TAB_VIDEO
+                        // No Video tab to land on while it is off.
+                        if (videoTabEnabled) {
+                            viewModel.closeMoodGenre()
+                            selectedTab = TAB_VIDEO
+                        }
                     }
                     PlaybackSourceType.SHARED_LINK -> {
                         val id = sourceId ?: return@openSource
@@ -3944,7 +3980,14 @@ private fun BitChordApp(
                                     onRefresh = { viewModel.refresh(MainViewModel.Feed.EXPLORE) },
                                     pullState = explorePull,
                                     contentPadding = listPadding,
-                                    onRadioClick = { showRadioPage = true },
+                                    // Classic layout has Radio as a tab;
+                                    // the Explore card is only for when
+                                    // Video holds the slot.
+                                    onRadioClick = if (videoTabEnabled) {
+                                        { showRadioPage = true }
+                                    } else {
+                                        null
+                                    },
                                 )
                                 TAB_SEARCH -> SearchScreen(
                                     query = query,
@@ -4135,7 +4178,32 @@ private fun BitChordApp(
                                         )
                                     },
                                 )
-                                TAB_VIDEO -> if (showWatchPage) {
+                                TAB_VIDEO -> if (!videoTabEnabled) {
+                                    // Classic layout: slot 2 is Radio.
+                                    MixesScreen(
+                                        title = radioLabel,
+                                        state = mixesState,
+                                        signedIn = signedIn,
+                                        listState = mixesListState,
+                                        onItemClick = { item ->
+                                            item.browseId?.let { browseId ->
+                                                viewModel.openDetail(
+                                                    browseId = browseId,
+                                                    title = item.title,
+                                                    subtitle = item.subtitle,
+                                                    thumbnailUrl = item.thumbnailUrl,
+                                                )
+                                            }
+                                        },
+                                        onItemLongPress = onShelfLongPress,
+                                        onRetry = viewModel::loadMixes,
+                                        onSignIn = { webSession = WebSessionMode.SIGN_IN },
+                                        refreshing = MainViewModel.Feed.MIXES in refreshing,
+                                        onRefresh = { viewModel.refresh(MainViewModel.Feed.MIXES) },
+                                        pullState = mixesPull,
+                                        contentPadding = listPadding,
+                                    )
+                                } else if (showWatchPage) {
                                     // The watch page: pinned player, Up next
                                     // is the rest of the watch queue.
                                     VideoWatchScreen(
@@ -4361,7 +4429,13 @@ private fun BitChordApp(
                                     },
                                     onItemLongPress = onShelfLongPress,
                                     onSearchClick = {
+                                        // Fresh entry starts blank: no
+                                        // earlier answer under the field.
+                                        // Return from watch never comes
+                                        // through here, so its restore
+                                        // is untouched.
                                         videoSearchDraft = ""
+                                        viewModel.clearVideoSearch()
                                         videoSearchFresh = true
                                         showVideoSearch = true
                                         scope.launch {
@@ -4520,7 +4594,7 @@ private fun BitChordApp(
                                 detail != null && detailActiveShelf != null -> detailActiveShelf?.title.orEmpty()
                                 detail != null -> detail.title
                                 showRadioPage && selectedTab == TAB_EXPLORE -> radioLabel
-                                showWatchPage && selectedTab == TAB_VIDEO -> videoLabel
+                                videoTabEnabled && showWatchPage && selectedTab == TAB_VIDEO -> videoLabel
                                 selectedMoodGenre != null -> selectedMoodGenre?.title.orEmpty()
                                 else -> tabs[selectedTab].let {
                                     if (it.label == "Play") stringResource(R.string.listen_now) else it.label
@@ -4545,7 +4619,7 @@ private fun BitChordApp(
                                 detail != null -> detailScrolled
                                 selectedMoodGenre != null -> true
                                 showRadioPage && selectedTab == TAB_EXPLORE -> true
-                                showWatchPage && selectedTab == TAB_VIDEO -> true
+                                videoTabEnabled && showWatchPage && selectedTab == TAB_VIDEO -> true
                                 else -> scrolled || selectedTab == TAB_SEARCH
                             }
                         },
@@ -4556,7 +4630,7 @@ private fun BitChordApp(
                         onBack = when {
                             route != null || detail != null || selectedMoodGenre != null ||
                                 (showRadioPage && selectedTab == TAB_EXPLORE) ||
-                                (showWatchPage && selectedTab == TAB_VIDEO) -> goBack
+                                (videoTabEnabled && showWatchPage && selectedTab == TAB_VIDEO) -> goBack
                             else -> null
                         },
                         modifier = Modifier.align(Alignment.TopCenter),
@@ -4857,7 +4931,7 @@ private fun BitChordApp(
                     // after auto-advance to a video not in the feed. It only
                     // reopens the page: no requeue, no seek, same position.
                     val returnSong = player.song?.takeIf {
-                        selectedTab == TAB_VIDEO && !showWatchPage &&
+                        videoTabEnabled && selectedTab == TAB_VIDEO && !showWatchPage &&
                             route == null && detail == null &&
                             selectedMoodGenre == null && !showRadioPage &&
                             it.isVideoWatchRow && MusicOnlyPlayback.watchContextActive()
@@ -4937,7 +5011,9 @@ private fun BitChordApp(
                     val onActiveTabTap: () -> Unit = fun() {
                         // Capture overlay state at tap time, before any navigation handler clears it.
                         if (route != null || detail != null || selectedMoodGenre != null || showRadioPage || showWatchPage) return
-                        if (selectedTab == TAB_SEARCH || selectedTab == TAB_VIDEO) return
+                        if (selectedTab == TAB_SEARCH ||
+                            (selectedTab == TAB_VIDEO && videoTabEnabled)
+                        ) return
                         haptics.play(Haptic.Select)
                         scrollJob?.cancel()
                         scrollJob = scrollScope.launch {
@@ -4950,7 +5026,7 @@ private fun BitChordApp(
                     // opens the full player as always. Audio only ends the
                     // context, so that tap goes back to the full player too.
                     val onMiniExpand: () -> Unit = {
-                        if (player.song?.isVideoWatchRow == true &&
+                        if (videoTabEnabled && player.song?.isVideoWatchRow == true &&
                             MusicOnlyPlayback.watchContextActive()
                         ) {
                             onTabSelected(TAB_VIDEO)
