@@ -384,4 +384,66 @@ class VideoFeedTest {
         assertEquals("Manipuri song after:2026-11-24", VideoFeed.backupQuery("2026-12-24"))
         assertEquals("Manipuri song after:2025-12-28", VideoFeed.backupQuery("2026-01-31"))
     }
+
+    @Test
+    fun fillDefaultsStandOnlyWhilePersonalIsThin() {
+        fun full(
+            mostSearched: List<SearchHistoryEntity>,
+            recent: List<Song>,
+        ) = VideoFeed.assemble(
+            mostSearched, recent, listOf(song("manipuri")),
+            mostSearchedTitle = "Most searched",
+            recentTitle = "Listen again",
+            defaultTitle = "New Manipuri songs",
+            subscriptions = listOf(listOf(song("sub1"))),
+            subscriptionsTitle = "From your subscriptions",
+            hindiDefaults = listOf(song("hindi")),
+            hindiTitle = "New Hindi songs",
+            englishDefaults = listOf(song("english")),
+            englishTitle = "New English songs",
+        ).map { it.title }
+
+        // Fresh install: Manipuri first among defaults, Hindi and
+        // English fill below it, subscriptions above every default.
+        assertEquals(
+            listOf(
+                "From your subscriptions", "New Manipuri songs",
+                "New Hindi songs", "New English songs",
+            ),
+            full(emptyList(), emptyList()),
+        )
+        // Personal at the fill limit: Hindi/English drop first,
+        // Manipuri remains.
+        val grown = (1..10).map { entity("p$it") }
+        assertEquals(
+            listOf(
+                "Most searched", "From your subscriptions", "New Manipuri songs",
+            ),
+            full(grown, emptyList()),
+        )
+        assertTrue(VideoFeed.fillDefaultsStand(emptyList(), emptyList()))
+        assertTrue(!VideoFeed.fillDefaultsStand(grown, emptyList()))
+    }
+
+    @Test
+    fun hindiEnglishSeedsKeepLastMonthWindow() {
+        assertEquals("New Hindi Song after:2026-11-24", VideoFeed.hindiQuery("2026-12-24"))
+        assertEquals("Hindi Song after:2026-11-24", VideoFeed.hindiBackupQuery("2026-12-24"))
+        assertEquals("New English Song after:2026-11-24", VideoFeed.englishQuery("2026-12-24"))
+        assertEquals("English Song after:2026-11-24", VideoFeed.englishBackupQuery("2026-12-24"))
+    }
+
+    @Test
+    fun subscriptionSongsRoundRobinNewestFirstNoCap() {
+        val songs = VideoFeed.subscriptionSongs(
+            listOf(
+                listOf(song("a1"), song("a2", duration = "45:00"), song("short", duration = "0:45")),
+                listOf(song("b1"), song("audio", isVideo = false)),
+            ),
+        )
+        // Every channel's newest first, then the next rank; the
+        // long upload stands (no ten-minute cap on chosen
+        // channels), the Short and the audio-only row drop.
+        assertEquals(listOf("a1", "b1", "a2"), songs.map { it.videoId })
+    }
 }
