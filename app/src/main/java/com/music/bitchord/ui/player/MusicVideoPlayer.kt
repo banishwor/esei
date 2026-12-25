@@ -1,6 +1,7 @@
 package com.music.bitchord.ui.player
 
 import android.content.Context
+import android.os.SystemClock
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.compose.animation.core.animateFloatAsState
@@ -118,6 +119,9 @@ object MusicVideoEngine {
     private var lastSeekAt = 0L
     private var seekStartedAt = 0L
 
+    /** Resolve / first-frame / buffering timings for the debug log. */
+    private val stallTiming = StallTiming()
+
     /** How far ahead of the audio a seek is aimed: what the last one took to land. */
     private var seekLeadMs = 250L
 
@@ -227,6 +231,23 @@ object MusicVideoEngine {
                     "${surface?.width}x${surface?.height} at priority $priority",
                 about = loadedId,
             )
+            // Timings only: how the wait split, and how far the picture
+            // sat from the audio when it landed (the quality-switch
+            // no-jump proof). No title or query rides along.
+            stallTiming.firstFrame(
+                nowMs = SystemClock.elapsedRealtime(),
+                audioPositionMs = controller?.currentPosition ?: 0L,
+                picturePositionMs = player?.currentPosition ?: 0L,
+            )?.let { frame ->
+                TrackLog.i(
+                    TAG,
+                    "stall-timing: first frame cap=${frame.cap}p resolveMs=${frame.resolveMs} " +
+                        "openToFrameMs=${frame.openToFrameMs} totalMs=${frame.totalMs} " +
+                        "audioPosMs=${frame.audioPositionMs} picturePosMs=${frame.picturePositionMs} " +
+                        "driftMs=${frame.driftMs}",
+                    about = loadedId,
+                )
+            }
             _frameOn.value = top()
             _shownVideoId.value = loadedId
         }
@@ -246,6 +267,22 @@ object MusicVideoEngine {
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            when (playbackState) {
+                Player.STATE_BUFFERING -> stallTiming.bufferingStarted(
+                    nowMs = SystemClock.elapsedRealtime(),
+                    atPositionMs = player?.currentPosition ?: 0L,
+                )
+                Player.STATE_READY -> stallTiming.bufferingEnded(
+                    nowMs = SystemClock.elapsedRealtime(),
+                )?.let { episode ->
+                    TrackLog.i(
+                        TAG,
+                        "stall-timing: buffering cap=${episode.cap}p durationMs=${episode.durationMs} " +
+                            "atPosMs=${episode.atPositionMs} phase=${if (episode.initial) "initial" else "mid-play"}",
+                        about = loadedId,
+                    )
+                }
+            }
             if (playbackState == Player.STATE_READY && seekStartedAt > 0L) {
                 val took = System.currentTimeMillis() - seekStartedAt
                 seekLeadMs = ((seekLeadMs + took) / 2).coerceIn(0L, 1_500L)
@@ -562,6 +599,7 @@ object MusicVideoEngine {
         // While keeping, loadedCap still names the stream on screen, so an
         // error from it is judged against its own cap; the swap moves it.
         if (!keeping) loadedCap = cap
+        stallTiming.begin(nowMs = SystemClock.elapsedRealtime(), cap = cap)
         TrackLog.i(
             TAG,
             "video: asking for picture at cap ${cap}p " +
@@ -593,6 +631,7 @@ object MusicVideoEngine {
                     // keeps playing, and the held pick is retried on the
                     // next surface, track or quality change.
                     TrackLog.w(TAG, "video: quality switch found no picture; keeping current", about = videoId)
+                    stallTiming.reset()
                     return@launch
                 }
                 loadedId = null
@@ -605,6 +644,7 @@ object MusicVideoEngine {
                 // Not remembered as pictureless: the next surface or track
                 // change asks again. A failed switch keeps its picture.
                 TrackLog.w(TAG, "video: couldn't resolve the picture: ${e.message}", about = videoId)
+                if (keeping) stallTiming.reset()
                 if (!keeping && loadedId == videoId) loadedId = null
                 return@launch
             }
@@ -613,12 +653,14 @@ object MusicVideoEngine {
             // On a switch that answer contradicts the frame on screen, so the
             // frame wins and the switch alone is dropped.
             if (stream == null || stream.aspect < MIN_VIDEO_ASPECT) {
+                if (keeping) stallTiming.reset()
                 if (!keeping) {
                     noPicture += videoId
                     loadedId = null
                 }
                 return@launch
             }
+            stallTiming.streamOpened(nowMs = SystemClock.elapsedRealtime())
             TrackLog.i(
                 TAG,
                 "video: opening stream ${stream.width}x${stream.height} " +
@@ -664,6 +706,7 @@ object MusicVideoEngine {
     }
 
     private fun unload() {
+        stallTiming.reset()
         loadJob?.cancel()
         loadJob = null
         syncJob?.cancel()
