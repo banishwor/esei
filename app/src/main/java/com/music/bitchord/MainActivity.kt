@@ -651,6 +651,15 @@ private fun BitChordApp(
         if (!videoTabEnabled) {
             showWatchPage = false
             showVideoSearch = false
+            // Same clear as Back to the feed: draft, fresh-entry flag,
+            // scroll and the ViewModel answer (cancelling any query
+            // still in flight) all go, so re-enabling and opening
+            // search fresh cannot resurrect stale rows under an
+            // empty field. Music history is untouched.
+            videoSearchDraft = ""
+            videoSearchFresh = false
+            viewModel.clearVideoSearch()
+            launch { videoSearchListState.scrollToItem(0) }
             // Fullscreen clears via the showWatchPage effect below.
         }
     }
@@ -4420,7 +4429,13 @@ private fun BitChordApp(
                                     },
                                     onItemLongPress = onShelfLongPress,
                                     onSearchClick = {
+                                        // Fresh entry starts blank: no
+                                        // earlier answer under the field.
+                                        // Return from watch never comes
+                                        // through here, so its restore
+                                        // is untouched.
                                         videoSearchDraft = ""
+                                        viewModel.clearVideoSearch()
                                         videoSearchFresh = true
                                         showVideoSearch = true
                                         scope.launch {
