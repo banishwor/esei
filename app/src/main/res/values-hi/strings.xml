@@ -32,6 +32,7 @@
     <string name="play">चलाएं</string>
     <string name="show_video_controls">नियंत्रण दिखाएं</string>
     <string name="hide_video_controls">नियंत्रण छिपाएं</string>
+    <string name="video_buffering">बफ़र हो रहा है</string>
     <string name="explore">एक्सप्लोर करें</string>
     <string name="listen_now">अभी सुनें</string>
     <string name="downloads">डाउनलोड</string>

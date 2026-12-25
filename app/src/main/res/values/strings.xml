@@ -32,6 +32,7 @@
     <string name="play">Play</string>
     <string name="show_video_controls">Show controls</string>
     <string name="hide_video_controls">Hide controls</string>
+    <string name="video_buffering">Buffering</string>
     <string name="explore">Explore</string>
     <string name="listen_now">Listen Now</string>
     <string name="downloads">Downloads</string>

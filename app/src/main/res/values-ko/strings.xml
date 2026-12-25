@@ -32,6 +32,7 @@
     <string name="play">재생</string>
     <string name="show_video_controls">컨트롤 표시</string>
     <string name="hide_video_controls">컨트롤 숨기기</string>
+    <string name="video_buffering">버퍼링 중</string>
     <string name="explore">탐색</string>
     <string name="listen_now">지금 듣기</string>
     <string name="downloads">다운로드</string>
