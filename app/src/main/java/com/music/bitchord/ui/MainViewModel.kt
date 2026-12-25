@@ -211,6 +211,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val video: StateFlow<UiState<List<HomeShelf>>> = _video.asStateFlow()
 
     /**
+     * The subscriptions shelf belongs to whoever is signed in, so the
+     * feed is keyed to that identity: a fetch only publishes while its
+     * generation is still current and its identity is still the one
+     * asking. Account/profile switches and sign-out invalidate it
+     * (see [invalidateVideoFeed]) instead of leaving the previous
+     * listener's subscription rows on screen for the next one.
+     */
+    private val videoIdentity = VideoFeedIdentityGuard()
+    private var videoJob: Job? = null
+
+    /**
      * The watch page's channel-tap shelf: "More from <channel>" for
      * the channel last tapped there, or null while it is folded away.
      * [channel] is the cleaned channel name the shelf belongs to, so
@@ -1858,6 +1869,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if ((feed == Feed.LIBRARY || feed == Feed.MIXES) && !_signedIn.value) return
         val identity = listenerKey()
         _refreshing.value = _refreshing.value + feed
+        if (feed == Feed.VIDEO) {
+            // Tracked as the video job so an identity switch can cancel
+            // it; the refreshing flag clears when that job settles.
+            launchVideoFetch { _refreshing.value = _refreshing.value - feed }
+            return
+        }
         viewModelScope.launch {
             when (feed) {
                 // A chip's feed refreshes on its own; the whole feed waits
@@ -1867,7 +1884,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 Feed.EXPLORE -> fetchExplore()
                 Feed.LIBRARY -> fetchLibrary(identity)
                 Feed.MIXES -> fetchMixes(identity)
-                Feed.VIDEO -> fetchVideo()
+                Feed.VIDEO -> Unit // handled above
             }
             _refreshing.value = _refreshing.value - feed
         }
@@ -1934,15 +1951,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadVideo() {
         videoRequested = true
+        videoRequestedFor = videoIdentityKey()
         _video.value = UiState.Loading
-        viewModelScope.launch { fetchVideo() }
+        launchVideoFetch()
     }
 
     private var videoRequested = false
 
-    /** Call when the Video tab becomes visible; loads it the first time. */
+    /** Whose feed is on screen, so a switch loads the new listener's. */
+    private var videoRequestedFor: String? = null
+
+    /**
+     * Call when the Video tab becomes visible; loads it the first
+     * time, and again whenever the identity may have changed since
+     * the feed on screen was fetched — a signed-out revisit must
+     * never show the previous listener's subscriptions shelf.
+     */
     fun onVideoShown() {
-        if (!videoRequested) loadVideo()
+        if (!videoRequested || videoRequestedFor != videoIdentityKey()) loadVideo()
+    }
+
+    /**
+     * Who the subscriptions shelf would belong to right now: the
+     * active account/profile, a legacy signed-in session with no
+     * account entry, or null signed out.
+     */
+    private fun videoIdentityKey(): String? =
+        listenerKey() ?: if (_signedIn.value) "signed-in" else null
+
+    /**
+     * Starts a feed fetch for the identity asking right now,
+     * superseding any fetch already in flight. The answer only
+     * publishes while that identity is still the one asking (see
+     * [fetchVideo]); [onDone] runs however the fetch settles.
+     */
+    private fun launchVideoFetch(onDone: () -> Unit = {}) {
+        videoRequested = true
+        val identity = videoIdentityKey()
+        videoRequestedFor = identity
+        val generation = videoIdentity.begin(identity)
+        videoJob?.cancel()
+        videoJob = viewModelScope.launch {
+            try {
+                fetchVideo(identity, generation)
+            } finally {
+                onDone()
+            }
+        }
+    }
+
+    /**
+     * Drops the cached feed and any fetch in flight at an identity
+     * transition. The subscriptions shelf is the previous listener's;
+     * keeping it — or letting a pending answer land — would show it
+     * to the next listener or after sign-out. The feed reloads for
+     * the new identity from [reloadForAccount] / [signOut], or on
+     * the next [onVideoShown].
+     */
+    private fun invalidateVideoFeed() {
+        videoIdentity.invalidate()
+        videoJob?.cancel()
+        videoJob = null
+        _video.value = UiState.Loading
     }
 
     /**
@@ -1952,7 +2022,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * window — only when that answer is thin. A failed seed search still leaves the personal shelves
      * standing; only a feed with nothing at all is an error.
      */
-    private suspend fun fetchVideo() {
+    private suspend fun fetchVideo(identity: String?, generation: Int) {
         val mostSearched = SearchHistory.mostSearched(20)
         val recent = runCatching { ListeningStats.recentTracks(VideoFeed.RECENT_FETCH) }
             .getOrDefault(emptyList())
@@ -1979,7 +2049,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // Signed-in only; signed out the row is hidden, not empty.
-        val subscriptions = if (_signedIn.value) {
+        // Asked only while the identity that started this fetch is
+        // still the one asking — after a switch the session belongs
+        // to someone else, and their subscriptions are not this
+        // fetch's to publish.
+        val subscriptions = if (identity != null && _signedIn.value &&
+            videoIdentity.accepts(generation, identity, videoIdentityKey())
+        ) {
             YtMusicRepository.subscriptionUploads().getOrDefault(emptyList())
         } else {
             emptyList()
@@ -1998,6 +2074,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             englishDefaults = englishDefaults,
             englishTitle = text(R.string.video_shelf_new_english),
         )
+        // A switch or sign-out while this was in flight has already
+        // invalidated the feed and asked for the new identity's;
+        // this answer is for someone who is no longer here.
+        if (!videoIdentity.accepts(generation, identity, videoIdentityKey())) return
         _video.value = if (shelves.isEmpty()) {
             UiState.Error(text(R.string.nothing_to_explore))
         } else {
@@ -3956,6 +4036,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // The old implementation persisted first and unconditionally set
             // signedIn=true; a half-finished channel chooser therefore became
             // a durable broken "Personal" account.
+            // The candidate cookie goes in before validation, so a
+            // Video fetch still in flight could otherwise publish the
+            // candidate's subscriptions under the old identity.
+            invalidateVideoFeed()
             Innertube.cookie = session.cookie
             Innertube.adoptSessionScope(
                 pageId = session.pageId,
@@ -3977,6 +4061,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (account == null) {
                 restoreActiveSession(oldAccountId, oldProfileId)
+                if (videoRequested) loadVideo()
                 onComplete(false)
                 return@launch
             }
@@ -3993,6 +4078,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (accountId == null) {
                 restoreActiveSession(oldAccountId, oldProfileId)
+                if (videoRequested) loadVideo()
                 onComplete(false)
                 return@launch
             }
@@ -4266,6 +4352,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _songMenu.value = null
         _library.value = UiState.Loading
         _history.value = UiState.Loading
+        // The Video feed's subscriptions shelf is this listener's too.
+        invalidateVideoFeed()
         if (restoreCached) listenerCache[listenerKey()]?.let { cached ->
             _account.value = cached.account
             _library.value = cached.library
@@ -4291,6 +4379,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             loadLibrary()
             loadAccount()
             loadPlaylists()
+            // A feed already asked for reloads under the new identity,
+            // so its subscriptions shelf is the new listener's (and a
+            // fresh sign-in gains the row without a manual refresh).
+            if (videoRequested) loadVideo()
         }
     }
 
@@ -4304,6 +4396,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch { runCatching { com.music.bitchord.data.listentogether.ListenTogether.leaveParty() } }
+        // The subscriptions shelf leaves with the account; a pending
+        // fetch must not repopulate it after sign-out.
+        invalidateVideoFeed()
         authStore.signOut()
         listenerCache.clear()
         Innertube.cookie = null
@@ -4330,6 +4425,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ownershipInFlight.clear()
         _songMenu.value = null
         loadHome()
+        // Reload signed out: personal/default shelves, no
+        // subscriptions row, nothing of the old listener's.
+        if (videoRequested) loadVideo()
     }
 
     private fun Throwable.friendly(): String = when {
@@ -4373,6 +4471,45 @@ internal fun listenerCacheKey(accountId: String, profileId: String): String = "$
 /** Every cache key still holding [accountId]'s listener data. */
 internal fun listenerCacheKeysOf(keys: Collection<String>, accountId: String): List<String> =
     keys.filter { key -> key.startsWith("$accountId:") }
+
+/**
+ * Which identity a Video feed fetch belongs to.
+ *
+ * The feed carries a signed-in subscriptions shelf, so an answer is
+ * only publishable while it is still the latest fetch, still for
+ * the identity that started it, and that identity is still the one
+ * asking. [begin] supersedes any earlier fetch; [invalidate] (an
+ * account/profile switch or sign-out) rejects every answer already
+ * in flight, including a signed-out fetch's — null is the signed-out
+ * identity, not "nobody", so it is guarded like any other.
+ */
+internal class VideoFeedIdentityGuard {
+    private var generation = 0
+    private var identity: String? = null
+    private var begun = false
+
+    /** Starts a fetch for [identity]; returns its generation. */
+    fun begin(identity: String?): Int {
+        this.identity = identity
+        begun = true
+        return ++generation
+    }
+
+    /** Rejects every fetch begun so far, whoever it was for. */
+    fun invalidate() {
+        begun = false
+        identity = null
+        generation++
+    }
+
+    /**
+     * Whether the fetch begun as ([generation], [identity]) may
+     * still publish, given [currentIdentity] is asking now.
+     */
+    fun accepts(generation: Int, identity: String?, currentIdentity: String?): Boolean =
+        begun && generation == this.generation &&
+            identity == this.identity && identity == currentIdentity
+}
 
 internal fun lyricsLookupKey(
     videoId: String,
