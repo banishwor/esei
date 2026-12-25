@@ -5036,9 +5036,16 @@ private fun BitChordApp(
                             // Same surface claim as the watch page:
                             // the mini player is hidden here, so this
                             // window is where the picture belongs.
+                            // Crop, not fit: the window is fixed
+                            // 16:9, and a wider-than-16:9 picture
+                            // fitted inside it letterboxes — black
+                            // box with thumbnail strips peeking
+                            // top and bottom (Bani's phone shot).
+                            // Cropping fills the window edge to
+                            // edge, as the thumbnail under it does.
                             AndroidMusicVideo(
                                 videoId = returnSong.videoId,
-                                fit = true,
+                                fit = false,
                                 onRenderedChanged = {},
                                 modifier = Modifier.fillMaxSize(),
                                 priority = 2,
