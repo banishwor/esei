@@ -1254,6 +1254,18 @@ private fun BitChordApp(
     }
     val controller = rememberMediaController()
     val player = rememberPlayerState(controller)
+    // Presentation follows place: entering the Video tab imports a
+    // queue converted to listening with "Listen only" back to the
+    // watch style, and auto-save pauses from there until "Listen
+    // only" resumes it. Keyed on the tab alone, so converting while
+    // already in the tab is not undone by the next recomposition;
+    // the watch page is not forced open — the return pill in the
+    // feed is the way in, and browsing stays possible.
+    LaunchedEffect(selectedTab, videoTabEnabled) {
+        if (videoTabEnabled && selectedTab == TAB_VIDEO) {
+            MusicOnlyPlayback.importConvertedToWatchPlace(player.song)
+        }
+    }
     val queueUndo by QueueScreenUndo.notice.collectAsStateWithLifecycle()
     // A music video's picture follows this controller's clock — see [MusicVideoEngine].
     DisposableEffect(controller) {
