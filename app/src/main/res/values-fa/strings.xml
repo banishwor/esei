@@ -27,6 +27,7 @@
     <string name="video">ویدیو</string>
     <string name="video_shelf_most_searched">پرجستجوترین</string>
     <string name="video_shelf_new_manipuri">آهنگ‌های جدید مانیپوری</string>
+    <string name="more_from_channel">بیشتر از %1$s</string>
     <string name="home">خانه</string>
     <string name="play">پخش</string>
     <string name="show_video_controls">نمایش کنترل‌ها</string>

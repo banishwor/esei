@@ -26,6 +26,7 @@
     <string name="video">वीडियो</string>
     <string name="video_shelf_most_searched">सबसे अधिक खोजा गया</string>
     <string name="video_shelf_new_manipuri">नए मणिपुरी गाने</string>
+    <string name="more_from_channel">%1$s से और</string>
     <string name="home">होम</string>
     <string name="play">चलाएं</string>
     <string name="show_video_controls">नियंत्रण दिखाएं</string>

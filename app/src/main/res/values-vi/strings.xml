@@ -26,6 +26,7 @@
     <string name="video">Video</string>
     <string name="video_shelf_most_searched">Tìm kiếm nhiều nhất</string>
     <string name="video_shelf_new_manipuri">Bài hát Manipuri mới</string>
+    <string name="more_from_channel">Thêm từ %1$s</string>
     <string name="home">Trang chủ</string>
     <string name="play">Phát</string>
     <string name="show_video_controls">Hiển thị điều khiển</string>

@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -172,6 +173,15 @@ fun VideoWatchScreen(
     onMore: (Song) -> Unit,
     onUpNextClick: (Int) -> Unit,
     onUpNextLongPress: ((Song) -> Unit)? = null,
+    // Channel tap: the credit under the title folds a "More from
+    // <channel>" shelf open between the details and Up next. Null
+    // songs = folded away; the caller only passes a shelf that
+    // belongs to the playing video's channel.
+    onChannelClick: () -> Unit = {},
+    channelShelfTitle: String? = null,
+    channelShelf: List<Song>? = null,
+    channelShelfLoading: Boolean = false,
+    onChannelShelfClick: (Int) -> Unit = {},
     autoplayEnabled: Boolean,
     onToggleAutoplay: () -> Unit,
     contentPadding: PaddingValues,
@@ -618,12 +628,19 @@ fun VideoWatchScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 if (song.artist.isNotBlank()) {
+                                    // The channel credit is a tap target:
+                                    // it folds the same-channel shelf
+                                    // open below. No channel page, no
+                                    // subscribe — just more from here.
                                     Text(
                                         text = song.artist,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .clickable(role = Role.Button, onClick = onChannelClick)
+                                            .padding(vertical = 4.dp),
                                     )
                                 }
                                 // One control layer only: transport lives
@@ -647,6 +664,48 @@ fun VideoWatchScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                    if (channelShelf != null && channelShelfTitle != null) {
+                        item(key = "channel-shelf-header") {
+                            Text(
+                                text = channelShelfTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 18.dp, bottom = 8.dp),
+                            )
+                        }
+                        if (channelShelfLoading) {
+                            item(key = "channel-shelf-loading") {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .padding(bottom = 14.dp)
+                                        .size(20.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            }
+                        } else if (channelShelf.isEmpty()) {
+                            item(key = "channel-shelf-empty") {
+                                Text(
+                                    text = stringResource(R.string.no_results),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 14.dp),
+                                )
+                            }
+                        }
+                        itemsIndexed(
+                            channelShelf,
+                            key = { index, item -> "channel-$index-${item.videoId}" },
+                        ) { index, item ->
+                            WatchUpNextRow(
+                                item = item,
+                                moreLabel = moreLabel,
+                                onClick = { onChannelShelfClick(index) },
+                                onMore = onUpNextLongPress,
+                            )
                         }
                     }
                     item(key = "up-next-header") {

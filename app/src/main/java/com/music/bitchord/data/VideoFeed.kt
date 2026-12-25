@@ -160,6 +160,52 @@ object VideoFeed {
         return (songs.take(index + 1) + sameChannel + rest) to index
     }
 
+    /** Cards on the channel-tap shelf; a shelf, not a channel page. */
+    const val CHANNEL_SHELF_LIMIT = 10
+
+    /**
+     * The channel a credit names, as a person reads it: any " • …"
+     * tail (views, date) and YouTube's auto-generated " - Topic"
+     * suffix dropped, case kept. Blank when the credit names nobody.
+     * This is both the shelf's heading name and its search query —
+     * shelf cards carry no channel id, so the name is the identity
+     * the Video tab has, exactly as same-channel Up-next grouping
+     * already treats it.
+     */
+    fun channelName(artist: String): String {
+        val name = artist.substringBefore(" •").trim()
+        return if (name.endsWith(" - Topic", ignoreCase = true)) {
+            name.dropLast(" - Topic".length).trim()
+        } else {
+            name
+        }
+    }
+
+    /**
+     * The channel-tap shelf: from a Videos search for the channel's
+     * name, only rows credited to that same channel — a search for a
+     * singer also answers with other channels' uploads of her songs,
+     * and those are not "more from this channel". Shorts, non-videos
+     * and podcasts drop as everywhere on the Video tab, the video
+     * already playing is left out, repeats keep their first copy,
+     * and every row carries the Video origin so playing from here
+     * never auto-saves. A blank credit shelves nothing.
+     */
+    fun sameChannelShelf(
+        artist: String,
+        results: List<Song>,
+        currentVideoId: String?,
+        limit: Int = CHANNEL_SHELF_LIMIT,
+    ): List<Song> {
+        val channel = channelKey(artist)
+        if (channel.isEmpty()) return emptyList()
+        return playableVideos(results)
+            .filter { channelKey(it.artist) == channel && it.videoId != currentVideoId }
+            .distinctBy { it.videoId }
+            .take(limit)
+            .map { it.copy(playbackSourceType = PlaybackSourceType.VIDEO) }
+    }
+
     /**
      * The channel a credit names, for same-channel grouping: case and
      * spacing folded, YouTube's auto-generated " - Topic" suffix and
@@ -167,11 +213,7 @@ object VideoFeed {
      * "sana" group together.
      */
     private fun channelKey(artist: String): String =
-        artist.substringBefore(" •")
-            .trim()
-            .lowercase()
-            .removeSuffix(" - topic")
-            .trim()
+        channelName(artist).lowercase()
 
     private fun shelf(title: String, songs: List<Song>, limit: Int): HomeShelf? {
         val items = songs.filter(::isPlayableHere).take(limit).map { song ->
