@@ -13,9 +13,11 @@ time of writing).
 - Video tab is a native watch experience for any kind of video, not a
   browser in the app. No comments, subscribe buttons, channel pages,
   Shorts, or avatars — those were deliberately stripped. Cards and
-  search rows carry the YouTube-style line "Channel • 1.2M views •
-  3 days ago" where the source states it (Bani, 26 Dec 2026);
-  missing data shows only what is available, no blank gap.
+  search rows and Up-next rows carry the channel on one line and
+  "1.2M views • 3 days ago" small under it where the source states
+  it (Bani, 26 Dec 2026) — stats on their own line, so a long
+  channel name cannot truncate the age away; missing data shows
+  only what is available, no blank gap.
 - Same design language as the rest of Esei. Wide 16:9 thumbnails inside
   the Video tab only.
 - **Settings toggle:** Video tab is **off by default** — fresh

@@ -344,6 +344,11 @@ object VideoFeed {
                         artist = item.subtitle,
                         thumbnailUrl = item.thumbnailUrl,
                         durationText = item.durationText,
+                        // Stats ride through to the Up-next rows;
+                        // without this the queue rows stated none
+                        // even where the feed card had them.
+                        viewCountText = item.viewCountText,
+                        publishedText = item.publishedText,
                         // The card's own type, never assumed: a row the
                         // feed could not confirm as a video must not
                         // become one by being queued from here.
@@ -451,13 +456,13 @@ object VideoFeed {
         val items = songs.filter(::isPlayableHere).take(limit).map { song ->
             ShelfItem(
                 title = song.title,
-                // YouTube-style line: "Channel • 1.2M views • 3 days
-                // ago", showing only what the source stated.
-                subtitle = listOfNotNull(
-                    song.artist.takeIf { it.isNotBlank() },
-                    song.viewCountText?.takeIf { it.isNotBlank() },
-                    song.publishedText?.takeIf { it.isNotBlank() },
-                ).joinToString(" • "),
+                // Channel on its own line, stats beside it in their
+                // own fields: packed into one "Channel • views • ago"
+                // line, a long channel name truncated the age away
+                // on Bani's phone. The card draws stats on line two.
+                subtitle = song.artist,
+                viewCountText = song.viewCountText?.takeIf { it.isNotBlank() },
+                publishedText = song.publishedText?.takeIf { it.isNotBlank() },
                 thumbnailUrl = song.thumbnailUrl,
                 videoId = song.videoId,
                 browseId = null,

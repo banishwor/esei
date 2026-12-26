@@ -1192,6 +1192,22 @@ fun VideoShelfCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        // Stats on their own small line where the source stated
+        // them: packed after the channel, a long name truncated
+        // the age away. Cards stating none keep the old height.
+        val stats = listOfNotNull(
+            item.viewCountText?.takeIf { it.isNotBlank() },
+            item.publishedText?.takeIf { it.isNotBlank() },
+        ).joinToString(" • ")
+        if (stats.isNotBlank()) {
+            Text(
+                text = stats,
+                style = MaterialTheme.typography.bodySmall,
+                color = subtitleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
