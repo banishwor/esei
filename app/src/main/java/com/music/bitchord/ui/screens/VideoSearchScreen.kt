@@ -70,12 +70,29 @@ fun VideoSearchScreen(
             keyboardController?.show()
         }
     }
-    Column(modifier = modifier.fillMaxSize().padding(contentPadding)) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(
+            // Same lift as the feed's title row (VIDEO_TITLE_LIFT in
+            // VideoScreen): the shared padding clears the whole top
+            // bar (52dp) plus its gap (12dp), but on the Video tab
+            // that bar is empty — no account, no download button
+            // (MainActivity keeps it that way, search page included)
+            // — so the back+field row rides 48dp up into the bar's
+            // own band, 16dp below the status bar, instead of
+            // stacking under an empty header. Bani's phone verdict
+            // on 35c55862: field far below the status bar.
+            PaddingValues(
+                top = (contentPadding.calculateTopPadding() - VIDEO_SEARCH_LIFT)
+                    .coerceAtLeast(0.dp),
+                bottom = contentPadding.calculateBottomPadding(),
+            ),
+        ),
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = PAGE_GUTTER, top = 8.dp, bottom = 10.dp),
+                .padding(start = 4.dp, end = PAGE_GUTTER, bottom = 10.dp),
         ) {
             IconButton(onClick = onBack) {
                 Icon(
@@ -130,3 +147,12 @@ fun VideoSearchScreen(
         }
     }
 }
+
+/**
+ * How far the back+field row rides up into the empty top bar: the
+ * bar's 52dp plus its 12dp gap, less the 16dp the row keeps below
+ * the status bar. Same number as VIDEO_TITLE_LIFT on the feed;
+ * keep both in step with TopBarContentHeight/Gap in
+ * FrostedTopBar if either ever moves.
+ */
+private val VIDEO_SEARCH_LIFT = 48.dp
