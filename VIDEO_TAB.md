@@ -179,30 +179,36 @@ main `e26e2b28`).
    open, fresh installs after some listening (~3 songs finished
    or ~10 minutes total, offline included), always at a natural
    moment (Home, nothing pushed over it) and never mid-song.
-   "Show me" opens the real Settings page with the actual Video
-   tab row spotlighted (scrolled to, ringed); the user's tap on
-   the real switch turns the tab on, lands on it, and ends the
-   guide. Skip anywhere = off, never nag again — including
-   leaving the walkthrough unanswered (Back from Appearance to
-   the Settings list or out of Settings, or a restart without
-   the page), which persists DONE so a later Settings visit
-   neither spotlights the row nor jumps on a manual toggle.
-   Enabling (or
-   enabling-then-disabling) manually before the guide cancels it
-   permanently. On demand, Settings (Appearance) has a "Replay
-   Video guide" row under the Video tab switch: it re-arms the
-   guide (`VideoGuide.replayed()` -> PENDING_UPDATE, persisted by
-   `AppSettings.replayVideoGuide()`) and returns Home, where the
-   prompt is offered at the next natural moment; the switch
-   itself is untouched, and a replay started with the tab already
-   on spotlights the row without jumping to the tab — prompt and
-   banner say it is already on and the banner ends with Done;
-   toggling off mid-walkthrough re-arms completion, so turning it
-   back on lands on the tab like a first-time enable
-   (`VideoGuide.walkthroughCompletes`/`startedEnabledAfter`).
-   State lives in `VideoGuide` +
-   `AppSettings.videoGuideState`; prompt/walkthrough wiring is in
-   `MainActivity`, spotlight in `SettingsSheet`.
+   "Show me" starts a focus walkthrough on Home (Bani final
+   design, 26 Dec 2026): everything greys out except one live
+   target with an animated hand tap — profile icon, then the
+   Settings row in the account sheet (signed out, the profile
+   tap lands in Settings directly), then Appearance, then the
+   Video tab switch (Settings auto-scrolls to it; the scroll is
+   keyed on the step, never row geometry, and only counts once
+   the row is visibly in place — a target settled offscreen or
+   boundless falls back to a tap-anywhere caption instead of
+   trapping the user). No Back or
+   Skip once inside; Skip lives only on the prompt before
+   "Show me" (= off, never nag again). One toggle of the real
+   switch completes it — including a replay started already-on,
+   any one toggle counts and the final state is the user's —
+   then the grey lifts and the switch is free immediately
+   (on lands on the Video tab). A restart mid-walkthrough
+   re-enters the current step's page; it neither skips nor
+   strands. Enabling (or enabling-then-disabling) manually
+   before the guide cancels it permanently. On demand,
+   Settings (Appearance) has a "Replay Video guide" row under
+   the Video tab switch: it re-arms the guide
+   (`VideoGuide.replayed()` -> PENDING_UPDATE, persisted by
+   `AppSettings.replayVideoGuide()`) and returns Home, where
+   the prompt is offered at the next natural moment; the
+   switch itself is untouched. State machine lives in
+   `VideoGuide` (`VideoGuideStep`, unit-tested both account
+   paths) + `AppSettings.videoGuideState`; prompt/step wiring
+   in `MainActivity`, focus overlay in
+   `ui/components/VideoGuideFocus.kt`, row bounds in
+   `SettingsSheet`/`AccountProfileSelector`.
 
 ## Files owned by the Video tab (delete these to remove the feature)
 

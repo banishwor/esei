@@ -196,13 +196,14 @@ class VideoYouTubeSearchTest {
             ${lockup("interview", channel = "Interview Studio")},
             ${lockup("chicago", channel = "Chicago Studio")},
             ${lockup("nostats", channel = "Interview Chicago", views = null, age = null)},
-            ${lockup("ambiguous", views = "456K views", age = "789K views")}
+            ${lockup("ambiguous", views = "456K views", age = "789K views")},
+            ${lockup("streamed", age = "Streamed live 3 days ago")}
         ]}"""
         val songs = VideoYouTubeSearch.parseUploads(
             Json.parseToJsonElement(json).jsonObject,
         )
         assertEquals(
-            listOf("interview", "chicago", "nostats", "ambiguous"),
+            listOf("interview", "chicago", "nostats", "ambiguous", "streamed"),
             songs.map { it.videoId },
         )
         assertEquals("Interview Studio", songs[0].artist)
@@ -217,6 +218,8 @@ class VideoYouTubeSearchTest {
         // Two disagreeing counts: hidden rather than guessed.
         assertEquals(null, songs[3].viewCountText)
         assertEquals(null, songs[3].publishedText)
+        // A finished stream's stated age stands as stated.
+        assertEquals("Streamed live 3 days ago", songs[4].publishedText)
     }
 
     @Test

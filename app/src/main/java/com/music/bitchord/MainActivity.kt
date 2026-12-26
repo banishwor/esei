@@ -154,6 +154,7 @@ import com.music.bitchord.data.listentogether.partyQueueIndexOf
 import com.music.bitchord.data.NerdStats
 import com.music.bitchord.data.VideoGuide
 import com.music.bitchord.data.VideoGuideState
+import com.music.bitchord.data.VideoGuideStep
 import com.music.bitchord.data.stats.ListeningStats
 import com.music.bitchord.data.stats.ReplayPeriod
 import com.music.bitchord.data.TrackLog
@@ -329,6 +330,9 @@ import com.music.bitchord.ui.components.MiniPlayer
 import com.music.bitchord.ui.components.QueueActionNotice
 import com.music.bitchord.ui.components.QueueActionNoticeHost
 import com.music.bitchord.ui.components.TopBarAccountButton
+import com.music.bitchord.ui.components.VideoGuideFocusOverlay
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import com.music.bitchord.ui.screens.SegmentedControl
 import com.music.bitchord.ui.components.SearchField
 import com.music.bitchord.sharedui.resources.Res as SharedRes
@@ -679,6 +683,12 @@ private fun BitChordApp(
     // tap during the walkthrough lands on the tab, or the replay
     // would jump away before the spotlight is ever seen.
     var videoGuideWalkthroughStartedEnabled by rememberSaveable { mutableStateOf(false) }
+    // Focus walkthrough step (Bani final design): Home profile ->
+    // account Settings / Settings -> Appearance -> Video switch.
+    var videoGuideStepName by rememberSaveable { mutableStateOf(VideoGuideStep.HOME_PROFILE.name) }
+    val videoGuideStep = VideoGuideStep.entries.firstOrNull { it.name == videoGuideStepName }
+        ?: VideoGuideStep.HOME_PROFILE
+    var videoGuideProfileBounds by remember { mutableStateOf<Rect?>(null) }
     LaunchedEffect(videoTabEnabled) {
         if (!videoTabEnabled) {
             showWatchPage = false
@@ -2827,47 +2837,56 @@ private fun BitChordApp(
             VideoGuideState.DONE -> Unit
         }
     }
-    // Walkthrough end: the user tapped the real switch on. The
-    // guide is already DONE in AppSettings; land on the tab that
-    // just appeared so the result is visible. A replay that
-    // started already-on does not jump (Done/Skip/Back ends it),
-    // but toggling off mid-walkthrough re-arms completion, so
-    // off-to-on after that still lands on the tab instead of
-    // leaving the spotlight stuck.
-    LaunchedEffect(videoTabEnabled, videoGuideWalkthrough) {
-        if (VideoGuide.walkthroughCompletes(
-                videoGuideWalkthrough,
-                videoTabEnabled,
-                videoGuideWalkthroughStartedEnabled,
-            )
+    // Focus walkthrough: one toggle on the Video step completes
+    // it, either direction (replay already-on included) — the
+    // entry value is the started-enabled flag captured at Show
+    // me, so any change from it is that one compulsory toggle.
+    // Landing: on -> the Video tab; off -> stay, grey lifted,
+    // switch free immediately either way.
+    LaunchedEffect(videoTabEnabled, videoGuideWalkthrough, videoGuideStep) {
+        if (videoGuideWalkthrough &&
+            videoGuideStep == VideoGuideStep.SETTINGS_VIDEO &&
+            videoTabEnabled != videoGuideWalkthroughStartedEnabled
         ) {
-            videoGuideWalkthrough = false
-            navigator.clear()
-            selectedTab = TAB_VIDEO
-        } else {
-            videoGuideWalkthroughStartedEnabled = VideoGuide.startedEnabledAfter(
-                videoGuideWalkthrough,
-                videoTabEnabled,
-                videoGuideWalkthroughStartedEnabled,
-            )
-        }
-    }
-    // Walkthrough left unanswered — Back from Appearance to the
-    // Settings list or out of Settings, another page taking its
-    // place, or a restart restoring the flag without the page.
-    // Leaving is skipping: persist DONE, or a later Settings visit
-    // would spotlight the row unasked and a manual toggle would
-    // jump to the Video tab. "Show me" sets the flag and pushes
-    // Appearance in the same tap, so the page is already on top
-    // when this first runs.
-    LaunchedEffect(route, videoGuideWalkthrough) {
-        if (VideoGuide.walkthroughLeft(
-                videoGuideWalkthrough,
-                route == AppRoute.SettingsSection(SettingsCategory.APPEARANCE),
-            )
-        ) {
+            videoGuideStepName = VideoGuide.afterToggle(videoGuideStep).name
             videoGuideWalkthrough = false
             AppSettings.completeVideoGuide()
+            if (videoTabEnabled) {
+                navigator.clear()
+                selectedTab = TAB_VIDEO
+            }
+        }
+    }
+    // Recovery: a restart (or any stray navigation) that leaves
+    // the step without its page re-enters that page — the guide
+    // neither skips nor strands. Show me sets step+page together,
+    // so the normal path never trips this.
+    LaunchedEffect(videoGuideWalkthrough, videoGuideStep, route, showAccountSelector) {
+        if (!videoGuideWalkthrough) return@LaunchedEffect
+        when (videoGuideStep) {
+            VideoGuideStep.HOME_PROFILE -> {
+                if (route != null) navigator.clear()
+                if (selectedTab != TAB_HOME) selectedTab = TAB_HOME
+            }
+            VideoGuideStep.ACCOUNT_SETTINGS -> {
+                if (!showAccountSelector) showAccountSelector = true
+            }
+            VideoGuideStep.SETTINGS_APPEARANCE -> {
+                if (route != AppRoute.Settings) {
+                    navigator.clear()
+                    navigator.push(AppRoute.Settings)
+                }
+            }
+            VideoGuideStep.SETTINGS_VIDEO -> {
+                if (route != AppRoute.SettingsSection(SettingsCategory.APPEARANCE)) {
+                    navigator.clear()
+                    navigator.pushAll(
+                        AppRoute.Settings,
+                        AppRoute.SettingsSection(SettingsCategory.APPEARANCE),
+                    )
+                }
+            }
+            VideoGuideStep.COMPLETE -> Unit
         }
     }
 
@@ -3720,10 +3739,20 @@ private fun BitChordApp(
                                     onConfirmBitPerfect = { confirmBitPerfect = it },
                                     onConfirmFixedVolume = { confirmFixedVolume = true },
                                     contentPadding = listPadding,
-                                    highlightVideoTab = videoGuideWalkthrough,
-                                    onSkipVideoGuide = {
-                                        videoGuideWalkthrough = false
-                                        AppSettings.completeVideoGuide()
+                                    highlightVideoTab = videoGuideWalkthrough &&
+                                        videoGuideStep == VideoGuideStep.SETTINGS_VIDEO,
+                                    guideFocusAppearance = videoGuideWalkthrough &&
+                                        videoGuideStep == VideoGuideStep.SETTINGS_APPEARANCE,
+                                    onGuideAppearanceTap = {
+                                        videoGuideStepName = VideoGuide.afterTargetTap(
+                                            videoGuideStep, signedIn,
+                                        ).name
+                                        navigator.push(
+                                            AppRoute.SettingsSection(SettingsCategory.APPEARANCE),
+                                        )
+                                    },
+                                    onGuideVideoToggle = {
+                                        AppSettings.setVideoTabEnabled(!videoTabEnabled)
                                     },
                                     onReplayVideoGuide = {
                                         AppSettings.replayVideoGuide()
@@ -5134,6 +5163,13 @@ private fun BitChordApp(
                                     !(videoTabEnabled && selectedTab == TAB_VIDEO &&
                                         route == null && detail == null)
                                 ) TopBarAccountButton(
+                                    modifier = Modifier.onGloballyPositioned {
+                                        val pos = it.positionInWindow()
+                                        videoGuideProfileBounds = Rect(
+                                            pos.x, pos.y,
+                                            pos.x + it.size.width, pos.y + it.size.height,
+                                        )
+                                    },
                                     account = account,
                                     onClick = {
                                         if (signedIn) {
@@ -6896,6 +6932,30 @@ private fun BitChordApp(
             }
         }
 
+        // No Back/Skip once inside: Back is swallowed for the
+        // whole walkthrough (registered here, late, so it
+        // outranks the page stack's Back handler).
+        BackHandler(enabled = videoGuideWalkthrough) {
+            videoGuideStepName = VideoGuide.afterBack(videoGuideStep).name
+        }
+        // Focus walkthrough, Home step: grey everything except
+        // the profile icon, hand tap on it.
+        if (videoGuideWalkthrough && videoGuideStep == VideoGuideStep.HOME_PROFILE) {
+            VideoGuideFocusOverlay(
+                target = videoGuideProfileBounds,
+                caption = stringResource(R.string.video_guide_step_profile),
+                onTargetTap = {
+                    videoGuideStepName = VideoGuide.afterTargetTap(videoGuideStep, signedIn).name
+                    if (signedIn) {
+                        viewModel.loadChannels()
+                        showAccountSelector = true
+                    } else {
+                        navigator.push(AppRoute.Settings)
+                    }
+                },
+            )
+        }
+
         // One-time Video guide prompt. "Show me" is a walkthrough,
         // not a switch flipped from here: it opens the real
         // Settings page with the actual Video tab row spotlighted,
@@ -6926,11 +6986,12 @@ private fun BitChordApp(
                         onClick = {
                             showVideoGuidePrompt = false
                             videoGuideWalkthroughStartedEnabled = videoTabEnabled
+                            videoGuideStepName = VideoGuideStep.HOME_PROFILE.name
                             videoGuideWalkthrough = true
-                            navigator.pushAll(
-                                AppRoute.Settings,
-                                AppRoute.SettingsSection(SettingsCategory.APPEARANCE),
-                            )
+                            // Starts on Home: spotlight the profile
+                            // icon; the user taps their way in.
+                            navigator.clear()
+                            selectedTab = TAB_HOME
                         },
                     ) {
                         Text(stringResource(R.string.video_guide_show_me))
@@ -7024,7 +7085,7 @@ private fun BitChordApp(
         }
 
         if (showAccountSelector) {
-            BackHandler { showAccountSelector = false }
+            BackHandler { if (!videoGuideWalkthrough) showAccountSelector = false }
             AccountProfileSelector(
                 accounts = googleAccounts,
                 activeAccountId = activeAccountId,
@@ -7041,9 +7102,18 @@ private fun BitChordApp(
                 },
                 onOpenSettings = {
                     showAccountSelector = false
+                    if (videoGuideWalkthrough &&
+                        videoGuideStep == VideoGuideStep.ACCOUNT_SETTINGS
+                    ) {
+                        videoGuideStepName = VideoGuide.afterTargetTap(
+                            videoGuideStep, signedIn,
+                        ).name
+                    }
                     navigator.push(AppRoute.Settings)
                 },
-                onDismiss = { showAccountSelector = false },
+                onDismiss = { if (!videoGuideWalkthrough) showAccountSelector = false },
+                guideFocusSettings = videoGuideWalkthrough &&
+                    videoGuideStep == VideoGuideStep.ACCOUNT_SETTINGS,
             )
         }
 

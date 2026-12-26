@@ -1,7 +1,11 @@
 package com.music.bitchord
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntSize
 import com.music.bitchord.data.VideoGuide
 import com.music.bitchord.data.VideoGuideState
+import com.music.bitchord.data.VideoGuideStep
+import com.music.bitchord.ui.components.guideTargetReachable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -166,6 +170,60 @@ class VideoGuideTest {
                 walkthrough = false, tabEnabled = false, startedEnabled = true,
             ),
         )
+    }
+
+    @Test
+    fun focusWalkthroughSignedInPath() {
+        var step = VideoGuideStep.HOME_PROFILE
+        step = VideoGuide.afterTargetTap(step, signedIn = true)
+        assertEquals(VideoGuideStep.ACCOUNT_SETTINGS, step)
+        step = VideoGuide.afterTargetTap(step, signedIn = true)
+        assertEquals(VideoGuideStep.SETTINGS_APPEARANCE, step)
+        step = VideoGuide.afterTargetTap(step, signedIn = true)
+        assertEquals(VideoGuideStep.SETTINGS_VIDEO, step)
+        // Tapping the row area alone does not complete: the
+        // compulsory toggle does, either direction.
+        assertEquals(step, VideoGuide.afterTargetTap(step, signedIn = true))
+        assertEquals(VideoGuideStep.COMPLETE, VideoGuide.afterToggle(step))
+    }
+
+    @Test
+    fun focusWalkthroughSignedOutPath() {
+        var step = VideoGuideStep.HOME_PROFILE
+        // Signed out, the profile tap lands in Settings directly.
+        step = VideoGuide.afterTargetTap(step, signedIn = false)
+        assertEquals(VideoGuideStep.SETTINGS_APPEARANCE, step)
+        step = VideoGuide.afterTargetTap(step, signedIn = false)
+        assertEquals(VideoGuideStep.SETTINGS_VIDEO, step)
+        assertEquals(VideoGuideStep.COMPLETE, VideoGuide.afterToggle(step))
+    }
+
+    @Test
+    fun focusWalkthroughBackNeverSkipsOrCompletes() {
+        for (step in VideoGuideStep.entries) {
+            assertEquals(step, VideoGuide.afterBack(step))
+        }
+        // A toggle before the Video step completes nothing.
+        assertEquals(
+            VideoGuideStep.HOME_PROFILE,
+            VideoGuide.afterToggle(VideoGuideStep.HOME_PROFILE),
+        )
+    }
+
+    @Test
+    fun focusTargetReachableOnlyWithCentreOnScreen() {
+        val overlay = IntSize(1080, 800) // short/landscape viewport
+        // Row scrolled into view: reachable, spotlight stands.
+        assertTrue(guideTargetReachable(Rect(40f, 300f, 1040f, 420f), overlay))
+        // Non-null but below the fold (auto-scroll stranded it):
+        // unreachable, so overlay recovery must take over instead
+        // of swallowing every tap with Back blocked.
+        assertFalse(guideTargetReachable(Rect(40f, 900f, 1040f, 1020f), overlay))
+        // Stranded above the viewport, and no bounds at all.
+        assertFalse(guideTargetReachable(Rect(40f, -300f, 1040f, -180f), overlay))
+        assertFalse(guideTargetReachable(null, overlay))
+        // Overlay not measured yet: never claim reachable.
+        assertFalse(guideTargetReachable(Rect(40f, 300f, 1040f, 420f), IntSize.Zero))
     }
 
     @Test
