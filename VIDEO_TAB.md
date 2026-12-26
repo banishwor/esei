@@ -15,9 +15,11 @@ time of writing).
   Shorts, avatars, or view counts — those were deliberately stripped.
 - Same design language as the rest of Esei. Wide 16:9 thumbnails inside
   the Video tab only.
-- **Settings toggle:** Video tab can be turned off in Settings. Off =
-  classic Esei (Radio tab back, music-first). This is runtime omission;
-  no code removal needed to hide the feature.
+- **Settings toggle:** Video tab is **off by default** — fresh
+  installs and updates alike — until the user turns it on in
+  Settings (Appearance) or through the one-time guide (rule 9).
+  Off = classic Esei (Radio tab back, music-first). This is
+  runtime omission; no code removal needed to hide the feature.
 
 ## Product rules (do not break these in fixes)
 
@@ -161,12 +163,28 @@ time of writing).
    keep the tab's guards: stated duration over a minute (missing
    duration drops — the Shorts guard cannot be verified without it),
    no live/upcoming streams, dedupe, Video origin (no auto-save).
+9. **Off by default, one-time guide** (Bani, 26 Dec 2026). The tab
+   starts off for fresh installs and updates alike until the user
+   enables it. The guide is offered once: update users on first
+   open, fresh installs after some listening (~3 songs finished
+   or ~10 minutes total, offline included), always at a natural
+   moment (Home, nothing pushed over it) and never mid-song.
+   "Show me" opens the real Settings page with the actual Video
+   tab row spotlighted (scrolled to, ringed); the user's tap on
+   the real switch turns the tab on, lands on it, and ends the
+   guide. Skip anywhere = off, never nag again. Enabling (or
+   enabling-then-disabling) manually before the guide cancels it
+   permanently. State lives in `VideoGuide` +
+   `AppSettings.videoGuideState`; prompt/walkthrough wiring is in
+   `MainActivity`, spotlight in `SettingsSheet`.
 
 ## Files owned by the Video tab (delete these to remove the feature)
 
 Core:
 - `app/src/main/java/com/music/bitchord/data/VideoFeed.kt` — shelf
   assembly rules (order, caps, seeds, dedupe). Pure and unit-tested.
+- `app/src/main/java/com/music/bitchord/data/VideoGuide.kt` —
+  one-time guide state and thresholds (rule 9). Pure, unit-tested.
 - `app/src/main/java/com/music/bitchord/data/VideoChannelList.kt` —
   remote `channels.json` list + bundled fallback + daily cache
   (rule 6); one hook in `MainViewModel.fetchVideo`. The repo-root
@@ -185,6 +203,7 @@ Core:
   — Up next list.
 
 Tests:
+- `app/src/test/java/com/music/bitchord/VideoGuideTest.kt`
 - `app/src/test/java/com/music/bitchord/VideoFeedTest.kt`
 - `app/src/test/java/com/music/bitchord/VideoYouTubeSearchTest.kt`
 - `app/src/test/java/com/music/bitchord/VideoChannelListTest.kt`
@@ -222,10 +241,12 @@ Removing the tab cleanly means reverting the Video-related parts of:
   watchdog also live here and must survive.
 - `playback/MusicOnlyPlayback.kt` — presentation override latch.
 - `download/AutoSave.kt` — origin gate (Video-tab plays excluded).
-- `data/settings/AppSettings.kt` — Video tab on/off setting.
+- `data/settings/AppSettings.kt` — Video tab on/off setting (off
+  by default) + guide state.
 - `data/settings/SearchHistory.kt` — search-term count tracking
   (forward-only; counts start from the build that added them).
-- `ui/screens/SettingsSheet.kt` — Video tab toggle row.
+- `ui/screens/SettingsSheet.kt` — Video tab toggle row + guide
+  spotlight.
 - `ui/components/SongActionsMenu.kt` — "Watch video / Audio only" and
   "Listen only" rows.
 - `sharedUi/.../ui/screens/ExploreScreen.kt` — Radio card at top

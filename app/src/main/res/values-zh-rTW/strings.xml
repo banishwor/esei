@@ -1825,6 +1825,11 @@
     <string name="exit_fullscreen">結束全螢幕</string>
     <string name="video_tab">Video tab</string>
     <string name="video_tab_subtitle">Off brings back the classic Radio tab and hides Video</string>
+    <string name="video_guide_title">Watch videos in Esei?</string>
+    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now — turn it on in Settings whenever you like.</string>
+    <string name="video_guide_show_me">Show me</string>
+    <string name="video_guide_skip">Skip</string>
+    <string name="video_guide_settings_hint">Turn on the Video tab switch below. The tab appears in the bottom bar straight away.</string>
     <string name="connect_download_pc">下載電腦版 BitChord</string>
     <string name="connect_download_pc_subtitle">桌面應用程式，在 GitHub 上免費取得</string>
 </resources>
