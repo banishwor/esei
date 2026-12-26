@@ -1,15 +1,20 @@
 # Watch-page local-fixture proof harness
 
-Owed Phase 1C proof, route that does not depend on the dying CI emulator
-walk. Tools/tests only — no app, auto-save or download-path changes.
+CI first-frame gate (Bani option A, 2026-12-26). Tools/tests only —
+no app, auto-save or download-path changes.
 
 ## Why
 
-The screenshot walk (`tools/ui-screenshots.sh`) dies on the CI emulator
-~200ms after the watch tap, before any stream opens. First playback, first
-video surface and stream resolution start together there, so the walk
-cannot say which kills the guest. This harness removes resolve and network:
-a rights-cleared synthetic fixture (ffmpeg `testsrc2`, 320x180 H.264 +
+Live YouTube resolve is bot-blocked from CI runner IPs
+(`LOGIN_REQUIRED "Sign in to confirm that you're not a bot"`, verified
+in the #61 emulator logs 2026-12-26: guest alive, no stream ever
+opened), so the screenshot walk cannot assert a live first frame — it
+would stay red whether the app is good or broken. The walk therefore
+asserts watch-page UI only (Up next / Listen only / Back, Back returns
+to the feed) and records the live outcome as evidence; this harness
+carries the first-frame/decode gate with resolve and network removed,
+and live resolve plus continuous playback are Bani's phone proof.
+The harness plays a rights-cleared synthetic fixture (ffmpeg `testsrc2`, 320x180 H.264 +
 silence, 6s) plays through the same stack as the watch page — media3
 ExoPlayer, audio track disabled, `TextureView` over the real
 `MainActivity` window — and asserts `onRenderedFirstFrame` plus decoder
@@ -31,14 +36,14 @@ surface/decode:
 
 | Fixture proof | Screenshot walk | Meaning |
 |---|---|---|
-| PASS | still dies | Surface/decode alone is fine; death needs resolve / first-playback concurrency. |
-| fixture-fail | dies | Surface/decode alone is enough; watch page not implicated. |
-| PASS | PASS | Owed proof closed at emulator level; continuous playback stays phone test. |
+| PASS | watch UI present | Emulator gate green; live resolve stays phone proof. |
+| fixture-fail | any | Surface/decode regression; watch UI result does not excuse it. |
+| PASS | watch UI missing | Watch-page navigation/UI regression; decode alone is fine. |
 
 ## Run it
 
-- CI: dispatch **Watch Fixture Proof** (`.github/workflows/watch-fixture-proof.yml`,
-  `workflow_dispatch` only — build-first rule, not a PR gate). The
+- CI: **Watch Fixture Proof** (`.github/workflows/watch-fixture-proof.yml`)
+  runs on every pull request as the first-frame gate, and on dispatch. The
   workflow builds app + test APKs and stops the Gradle/Kotlin daemons
   before booting the emulator; the proof step only installs,
   instruments, pulls the screenshot, and uninstalls, so no build daemon

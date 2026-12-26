@@ -1,14 +1,20 @@
 name: Watch Fixture Proof
 
-# Local-fixture watch-page proof (Phase 1C owed proof): plays a synthetic
-# fixture through the watch page's surface/decode stack with no network
-# and no stream resolution, isolating surface/decode from the resolve +
-# first-playback concurrency that kills the screenshot-walk emulator.
-# Dispatch only, per Bani's build-first rule: this is a proof route for
-# the last-stage testing round, not a PR gate.
+# Local-fixture watch-page proof: plays a synthetic fixture through
+# the watch page's surface/decode stack with no network and no stream
+# resolution, asserting a rendered first frame. This is the CI
+# first-frame gate (Bani option A, 2026-12-26): live YouTube resolve
+# is bot-blocked from CI runner IPs (LOGIN_REQUIRED), so the
+# screenshot walk asserts watch-page UI only and live proof is
+# Bani's phone. Runs on pull requests and on demand.
 
 on:
+  pull_request:
   workflow_dispatch:
+
+concurrency:
+  group: watch-fixture-proof-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

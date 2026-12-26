@@ -17,8 +17,14 @@
 # the pushed page as soon as the card branch updates from main.
 #
 # On Video it taps the first card of the default shelf and shoots the
-# pushed watch page (Phase 1C), asserting "Up next" and "Listen only"
-# appeared, then Back returns to the feed; normal and font130.
+# watch page, asserting "Up next", "Listen only" and Back appeared,
+# then Back returns to the feed; normal and font130. This leg asserts
+# watch-page UI only (Bani option A, 2026-12-26): live YouTube resolve
+# is bot-blocked from CI runner IPs (LOGIN_REQUIRED), so a live first
+# frame here would stay red whether the app is good or broken.
+# First-frame/decode proof is the local-fixture PR gate
+# (.github/workflows/watch-fixture-proof.yml); live resolve and
+# continuous playback are Bani's phone proof.
 #
 # The tab set is Home, Explore, Video, Library, Search (Phase 1A tab
 # swap); Radio has no tab and is reached only from the Explore card, so
@@ -243,43 +249,56 @@ print(int(width * 0.15), int(title[3] + height * 0.055))
 PYEOF
 }
 
-# Picture proof for the watch page: a first-frame event rendered on
-# the watch surface itself (priority 2, non-zero size), logged by
-# onRenderedFirstFrame. A "surface claimed" line is NOT proof: claim()
-# logs it before setVideoTextureView and clears frameOn, so attachment
-# with no decoded frame would pass a gate that accepted it (Lucy,
-# PR #9) — and a thumbnail plus controls in the PNG would then pass
-# the milestone with no picture ever decoded. The log file is fresh
-# and logcat is cleared before the tap, so a matching line is a new
-# event from this entry, cold or font130 re-entry alike; re-entry
-# gets no weaker fallback.
-frame_gate() {
-    grep -Eq 'video: first frame at cap [0-9]+p on surface [1-9][0-9]*x[1-9][0-9]* at priority 2([^0-9]|$)' "$1" 2>/dev/null
+# Live-resolve outcome in the streamed log, recorded as evidence but
+# never the gate (option A above): a rendered first frame, YouTube's
+# runner-IP bot block, or neither within the poll window. The UI
+# assertions in watch_page_shot are what pass or fail this leg.
+live_outcome() {
+    if grep -Eq 'video: first frame at cap [0-9]+p on surface [1-9][0-9]*x[1-9][0-9]* at priority 2([^0-9]|$)' "$1" 2>/dev/null; then
+        echo "first frame rendered"
+    elif grep -Eq 'LOGIN_REQUIRED|Sign in to confirm|SignInConfirmNotBotException' "$1" 2>/dev/null; then
+        echo "LOGIN_REQUIRED bot-block (expected on CI runner IP; live proof is phone)"
+    else
+        echo "no live outcome within poll window (UI gate only)"
+    fi
 }
 
-# Synthetic check of the gate itself, run every walk: surface-claim
-# only must fail, a matching first-frame event must pass, and a frame
-# on the mini player's surface or at zero size must fail.
-frame_gate_selftest() {
-    local dir="$OUT/.frame-gate-selftest"
+# Synthetic check of the classifier itself, run every walk: the bot
+# block must classify as itself (not as a frame, not as silence), a
+# matching first-frame event must win, and a surface claim alone is
+# neither.
+live_outcome_selftest() {
+    local dir="$OUT/.live-outcome-selftest"
     mkdir -p "$dir"
     printf '%s\n' 'video: surface claimed at priority 2, 1080x608, loaded abc' >"$dir/surface-only.txt"
     printf '%s\n' 'video: first frame at cap 240p on surface 1080x608 at priority 2' >"$dir/first-frame.txt"
-    printf '%s\n' 'video: first frame at cap 240p on surface 320x180 at priority 1' >"$dir/mini-frame.txt"
-    printf '%s\n' 'video: first frame at cap 240p on surface 0x0 at priority 2' >"$dir/zero-frame.txt"
-    if frame_gate "$dir/surface-only.txt"; then
-        failures+=("frame gate selftest: surface-claim-only log passed")
-    fi
-    if ! frame_gate "$dir/first-frame.txt"; then
-        failures+=("frame gate selftest: first-frame log did not pass")
-    fi
-    if frame_gate "$dir/mini-frame.txt"; then
-        failures+=("frame gate selftest: mini-player frame passed as watch frame")
-    fi
-    if frame_gate "$dir/zero-frame.txt"; then
-        failures+=("frame gate selftest: zero-size frame passed")
-    fi
+    printf '%s\n' "LOGIN_REQUIRED Sign in to confirm that you're not a bot" >"$dir/bot-block.txt"
+    [ "$(live_outcome "$dir/surface-only.txt")" = "no live outcome within poll window (UI gate only)" ] ||
+        failures+=("live outcome selftest: surface-claim-only log misclassified")
+    [ "$(live_outcome "$dir/first-frame.txt")" = "first frame rendered" ] ||
+        failures+=("live outcome selftest: first-frame log misclassified")
+    case "$(live_outcome "$dir/bot-block.txt")" in
+        LOGIN_REQUIRED*) ;;
+        *) failures+=("live outcome selftest: bot-block log misclassified") ;;
+    esac
     rm -rf "$dir"
+}
+
+# After a watch-leg failure, stop playback and relaunch so the
+# remaining legs (Library/Search, font130) still produce evidence
+# instead of cascading from a retrying player or a wedged surface
+# (the #61 cascade: Library 0-byte PNG, Search/font130 lost). A gone
+# emulator cannot recover; that failure is already recorded.
+recover_after_watch_failure() {
+    if [ "$(timeout 5 adb get-state 2>/dev/null)" != "device" ]; then
+        echo "watch recovery: emulator gone, cannot relaunch"
+        return
+    fi
+    timeout 10 adb shell cmd media_session dispatch stop >/dev/null 2>&1 || true
+    timeout 10 adb shell input keyevent 86 >/dev/null 2>&1 || true
+    launch
+    dismiss_first_run
+    echo "watch recovery: playback stopped, app relaunched"
 }
 
 # From the Video feed: tap the first default-shelf card and shoot the
@@ -309,7 +328,7 @@ watch_page_shot() {
     # walk kept looking for the old title, failing every run.
     local point="" try
     for try in $(seq 1 10); do
-        dump || { failures+=("$1: UI dump failed on Video feed"); return; }
+        dump || { failures+=("$1: UI dump failed on Video feed"); recover_after_watch_failure; return; }
         if point="$(shelf_card_point "Manipuri songs")"; then
             break
         fi
@@ -319,6 +338,7 @@ watch_page_shot() {
     if [ -z "$point" ]; then
         failures+=("$1: default shelf not found on Video feed")
         shot "$1"
+        recover_after_watch_failure
         return
     fi
     adb logcat -c >/dev/null 2>&1 || true
@@ -330,57 +350,44 @@ watch_page_shot() {
     local logcat_pid=$!
     # shellcheck disable=SC2086
     timeout 15 adb shell input tap $point
-    # Poll the streamed log for the first frame (or the emulator's
-    # death, which adb get-state reports) instead of a blind sleep.
-    local waited=0 outcome="no first frame within 30s"
-    while [ "$waited" -lt 30 ]; do
-        # Only a rendered first frame on the watch surface counts
-        # (frame_gate above); surface claimed never does, on the cold
-        # entry or the font130 re-entry.
-        if frame_gate "$OUT/$1-logcat.txt"; then
-            outcome="first frame rendered"
+    # UI gate (option A): poll the dump for the watch page's own
+    # controls. Pause first so a playing/retrying surface does not
+    # starve uiautomator idle; the page and its controls stand
+    # whether or not live resolve is bot-blocked.
+    sleep 3
+    timeout 10 adb shell cmd media_session dispatch pause >/dev/null 2>&1 || true
+    timeout 10 adb shell input keyevent 127 >/dev/null 2>&1 || true
+    local ui_ok="" waited=0
+    for try in $(seq 1 8); do
+        if dump && tap_point "Up next" top >/dev/null &&
+            tap_point "Listen only" top >/dev/null &&
+            tap_point "Back" top >/dev/null; then
+            ui_ok=1
             break
         fi
         if [ "$(timeout 5 adb get-state 2>/dev/null)" != "device" ]; then
-            outcome="emulator gone before first frame"
             break
         fi
-        # get-state is host-side: it said "device" for the whole 30s
-        # on PR #9 while the guest log had already stopped ~200ms
-        # after the tap. A bounded shell heartbeat every 5s tells a
-        # frozen guest from a slow resolve in the artifact either way.
-        if [ $((waited % 5)) -eq 4 ]; then
-            if timeout 3 adb shell echo alive >/dev/null 2>&1; then
-                echo "watch: guest heartbeat ok at ${waited}s" >>"$OUT/$1-logcat.txt"
-            else
-                echo "watch: guest heartbeat FAILED at ${waited}s" >>"$OUT/$1-logcat.txt"
-            fi
-        fi
-        sleep 1
-        waited=$((waited + 1))
+        sleep 2
+        waited=$((waited + 2))
     done
-    echo "watch: $outcome after ${waited}s"
-    grep -E "video: (held quality|asking|opening stream|decoder size|first frame|surface claimed)" \
+    # Short bounded wait so the streamed log usually carries the live
+    # outcome (frame or bot block) as evidence; never the gate.
+    local outcome
+    outcome="$(live_outcome "$OUT/$1-logcat.txt")"
+    while [ "$outcome" = "no live outcome within poll window (UI gate only)" ] && [ "$waited" -lt 14 ]; do
+        sleep 2
+        waited=$((waited + 2))
+        outcome="$(live_outcome "$OUT/$1-logcat.txt")"
+    done
+    echo "watch: UI gate $([ -n "$ui_ok" ] && echo present || echo MISSING); live outcome: $outcome"
+    grep -E "video: (held quality|asking|opening stream|decoder size|first frame|surface claimed|no picture)" \
         "$OUT/$1-logcat.txt" || echo "watch: no engine evidence lines in streamed logcat"
-    if [ "$outcome" != "first frame rendered" ]; then
-        failures+=("$1: $outcome (see $1-logcat.txt)")
-        kill "$logcat_pid" >/dev/null 2>&1 || true
-        return
-    fi
-    # Pause before dump/screencap, through the media session so no UI
-    # dump is needed to find the control.
-    timeout 10 adb shell cmd media_session dispatch pause >/dev/null 2>&1 || true
-    timeout 10 adb shell input keyevent 127 >/dev/null 2>&1 || true
-    sleep 2
     shot "$1" || failures+=("$1: screencap failed or timed out on watch page")
-    dump || {
-        failures+=("$1: UI dump failed after card tap (paused)")
+    if [ -z "$ui_ok" ]; then
+        failures+=("$1: card tap did not open watch page (no Up next / Listen only / Back; live outcome: $outcome)")
         kill "$logcat_pid" >/dev/null 2>&1 || true
-        return
-    }
-    if ! tap_point "Up next" top >/dev/null || ! tap_point "Listen only" top >/dev/null; then
-        failures+=("$1: card tap did not open watch page (no Up next / Listen only)")
-        kill "$logcat_pid" >/dev/null 2>&1 || true
+        recover_after_watch_failure
         return
     fi
     {
@@ -389,10 +396,15 @@ watch_page_shot() {
     } >>"$OUT/$1-logcat.txt" 2>&1
     kill "$logcat_pid" >/dev/null 2>&1 || true
     echo "logcat: $1-logcat.txt ($(stat -c%s "$OUT/$1-logcat.txt" 2>/dev/null || echo 0) bytes, streamed)"
-    tap_label "Back" top || { failures+=("$1: Back tap failed on watch page"); return; }
-    dump || { failures+=("$1: UI dump failed after Back tap"); return; }
+    tap_label "Back" top || { failures+=("$1: Back tap failed on watch page"); recover_after_watch_failure; return; }
+    # Stop whatever the tap started so later legs are not decoding
+    # or retrying resolve behind their shots.
+    timeout 10 adb shell cmd media_session dispatch stop >/dev/null 2>&1 || true
+    timeout 10 adb shell input keyevent 86 >/dev/null 2>&1 || true
+    dump || { failures+=("$1: UI dump failed after Back tap"); recover_after_watch_failure; return; }
     if tap_point "Listen only" top >/dev/null; then
         failures+=("$1: Back did not return to Video feed")
+        recover_after_watch_failure
     fi
 }
 
@@ -433,7 +445,7 @@ dismiss_first_run() {
     done
 }
 
-frame_gate_selftest
+live_outcome_selftest
 
 launch
 dismiss_first_run
