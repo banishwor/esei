@@ -165,6 +165,10 @@ main `e26e2b28`).
    Search inside the Video tab asks plain youtube.com (WEB client,
    anonymous — nothing recorded in account or local search history),
    never the YT Music Videos filter, which buries non-music uploads.
+   The watch page's channel-tap shelf does the same (Bani, 26 Dec
+   2026): plain youtube.com search for the channel's name, kept to
+   that channel's own uploads, so non-music uploads stand and rows
+   state views/age where the source does.
    Main Search/Home/Library/Explore stay YT Music. Video search rows
    keep the tab's guards: stated duration over a minute (missing
    duration drops — the Shorts guard cannot be verified without it),

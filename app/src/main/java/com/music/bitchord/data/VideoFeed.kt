@@ -412,7 +412,7 @@ object VideoFeed {
     }
 
     /**
-     * The channel-tap shelf: from a Videos search for the channel's
+     * The channel-tap shelf: from a plain youtube.com search for the channel's
      * name, only rows credited to that same channel — a search for a
      * singer also answers with other channels' uploads of her songs,
      * and those are not "more from this channel". Shorts, non-videos
