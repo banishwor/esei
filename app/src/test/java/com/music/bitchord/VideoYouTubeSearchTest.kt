@@ -132,7 +132,12 @@ class VideoYouTubeSearchTest {
         title: String = "Upload $id",
         duration: String? = "3:52",
         contentType: String = "LOCKUP_CONTENT_TYPE_VIDEO",
+        channel: String = "T-Series",
+        views: String? = "456K views",
+        age: String? = "2 weeks ago",
     ): String {
+        val stats = listOfNotNull(views, age)
+            .joinToString(",") { """{"text":{"content":"$it"}}""" }
         val badge = duration?.let {
             ""","overlays":[{"thumbnailBottomOverlayViewModel":{"badges":[
               {"thumbnailBadgeViewModel":{"text":"$it"}}]}}]"""
@@ -148,13 +153,10 @@ class VideoYouTubeSearchTest {
               "metadata":{"lockupMetadataViewModel":{
                 "title":{"content":"$title"},
                 "metadata":{"contentMetadataViewModel":{"metadataRows":[
-                  {"metadataParts":[{"text":{"content":"T-Series",
+                  {"metadataParts":[{"text":{"content":"$channel",
                     "commandRuns":[{"onTap":{"innertubeCommand":{
                       "browseEndpoint":{"browseId":"UCq-Fj5jknLsUf-MWSy4_brA"}}}}]}}]},
-                  {"metadataParts":[
-                    {"text":{"content":"456K views"}},
-                    {"text":{"content":"2 weeks ago"}}
-                  ]}
+                  {"metadataParts":[$stats]}
                 ]}}
               }}
             }}
@@ -183,6 +185,38 @@ class VideoYouTubeSearchTest {
         assertEquals("https://i.ytimg.com/vi/up1/max.jpg", song.thumbnailUrl)
         assertEquals("456K views", song.viewCountText)
         assertEquals("2 weeks ago", song.publishedText)
+    }
+
+    @Test
+    fun channelNameNeverStandsInForViewsOrAge() {
+        // Lucy: substring picks made "Interview Studio" the view
+        // count and "Chicago Studio" the age, repeating the
+        // channel in the byline and losing the real stat.
+        val json = """{"contents":[
+            ${lockup("interview", channel = "Interview Studio")},
+            ${lockup("chicago", channel = "Chicago Studio")},
+            ${lockup("nostats", channel = "Interview Chicago", views = null, age = null)},
+            ${lockup("ambiguous", views = "456K views", age = "789K views")}
+        ]}"""
+        val songs = VideoYouTubeSearch.parseUploads(
+            Json.parseToJsonElement(json).jsonObject,
+        )
+        assertEquals(
+            listOf("interview", "chicago", "nostats", "ambiguous"),
+            songs.map { it.videoId },
+        )
+        assertEquals("Interview Studio", songs[0].artist)
+        assertEquals("456K views", songs[0].viewCountText)
+        assertEquals("2 weeks ago", songs[0].publishedText)
+        assertEquals("Chicago Studio", songs[1].artist)
+        assertEquals("456K views", songs[1].viewCountText)
+        assertEquals("2 weeks ago", songs[1].publishedText)
+        // Absent stats stay hidden, never borrowed from the name.
+        assertEquals(null, songs[2].viewCountText)
+        assertEquals(null, songs[2].publishedText)
+        // Two disagreeing counts: hidden rather than guessed.
+        assertEquals(null, songs[3].viewCountText)
+        assertEquals(null, songs[3].publishedText)
     }
 
     @Test
