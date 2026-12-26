@@ -326,4 +326,17 @@
     <string name="audio_mode">Audio</string>
     <string name="video_mode">Video</string>
     <string name="songs_and_videos">Songs &amp; videos</string>
+    <string name="library_search_in">Cari di %1$s</string>
+    <string name="library_search_no_matches">Tidak ada hasil untuk \"%1$s\"</string>
+    <string name="library_search_no_matches_hint">Coba cari lagi dengan ejaan atau kata kunci lain.</string>
+    <string name="library_view_list">Tampilan daftar</string>
+    <string name="library_view_grid">Tampilan petak</string>
+    <string name="library_sort_recents">Terbaru</string>
+    <string name="library_sort_alphabetical">Abjad</string>
+    <string name="library_sort_alphabetical_desc">Abjad (Z–A)</string>
+    <string name="library_kind_playlist">Playlist</string>
+    <string name="library_kind_album">Album</string>
+    <plurals name="library_item_count">
+        <item quantity="other">%1$d item</item>
+    </plurals>
 </resources>

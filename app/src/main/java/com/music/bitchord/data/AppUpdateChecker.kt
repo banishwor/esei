@@ -142,9 +142,9 @@ object AppUpdateChecker {
     }
 
     /**
-     * What one repo offers this app: its latest release, or for the TV app its
-     * newest TV APK. Null when the repo doesn't exist (yet), can't be reached,
-     * or has nothing for this app, so one repo's failure never hides the other.
+     * What the repo offers this app: its latest release, or for the TV app its
+     * newest TV APK. Null when the repo can't be reached or has nothing for
+     * this app.
      */
     private fun candidateFrom(repo: String, isTv: Boolean, abis: List<String>, prefix: String): Candidate? =
         runCatching {
@@ -164,11 +164,7 @@ object AppUpdateChecker {
             }
         }.getOrNull()
 
-    /**
-     * The highest version among the repos' candidates. On a tie the earlier
-     * repo's wins, which is the new one: the same release seen through the old
-     * repo's redirect is no different, and the new repo's links stay current.
-     */
+    /** The newest candidate among repos, or null when none answered. */
     internal fun newest(candidates: List<Candidate?>): Candidate? {
         var best: Candidate? = null
         for (candidate in candidates) {
