@@ -190,7 +190,12 @@ time of writing).
    `AppSettings.replayVideoGuide()`) and returns Home, where the
    prompt is offered at the next natural moment; the switch
    itself is untouched, and a replay started with the tab already
-   on spotlights the row without jumping to the tab. State lives in `VideoGuide` +
+   on spotlights the row without jumping to the tab — prompt and
+   banner say it is already on and the banner ends with Done;
+   toggling off mid-walkthrough re-arms completion, so turning it
+   back on lands on the tab like a first-time enable
+   (`VideoGuide.walkthroughCompletes`/`startedEnabledAfter`).
+   State lives in `VideoGuide` +
    `AppSettings.videoGuideState`; prompt/walkthrough wiring is in
    `MainActivity`, spotlight in `SettingsSheet`.
 

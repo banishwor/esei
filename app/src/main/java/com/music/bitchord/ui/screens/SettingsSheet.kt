@@ -1521,6 +1521,10 @@ fun SettingsScreen(
             if (highlightVideoTab) {
                 // Guide walkthrough banner: what to do, and Skip —
                 // skipping here is final, the guide never nags again.
+                // A replay with the tab already on says so and ends
+                // with Done (same completion, no jump); toggling
+                // off swaps back to the turn-it-on hint, and
+                // turning it on again completes the walkthrough.
                 Column(
                     modifier = Modifier.padding(
                         start = GROUP_INSET + 4.dp,
@@ -1529,12 +1533,26 @@ fun SettingsScreen(
                     ),
                 ) {
                     Text(
-                        text = stringResource(R.string.video_guide_settings_hint),
+                        text = stringResource(
+                            if (videoTabEnabled) {
+                                R.string.video_guide_settings_hint_already_on
+                            } else {
+                                R.string.video_guide_settings_hint
+                            },
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     TextButton(onClick = onSkipVideoGuide) {
-                        Text(stringResource(R.string.video_guide_skip))
+                        Text(
+                            stringResource(
+                                if (videoTabEnabled) {
+                                    R.string.done
+                                } else {
+                                    R.string.video_guide_skip
+                                },
+                            ),
+                        )
                     }
                 }
             }

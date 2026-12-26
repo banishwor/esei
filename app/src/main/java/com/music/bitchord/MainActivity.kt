@@ -2829,14 +2829,27 @@ private fun BitChordApp(
     }
     // Walkthrough end: the user tapped the real switch on. The
     // guide is already DONE in AppSettings; land on the tab that
-    // just appeared so the result is visible.
+    // just appeared so the result is visible. A replay that
+    // started already-on does not jump (Done/Skip/Back ends it),
+    // but toggling off mid-walkthrough re-arms completion, so
+    // off-to-on after that still lands on the tab instead of
+    // leaving the spotlight stuck.
     LaunchedEffect(videoTabEnabled, videoGuideWalkthrough) {
-        if (videoGuideWalkthrough && videoTabEnabled &&
-            !videoGuideWalkthroughStartedEnabled
+        if (VideoGuide.walkthroughCompletes(
+                videoGuideWalkthrough,
+                videoTabEnabled,
+                videoGuideWalkthroughStartedEnabled,
+            )
         ) {
             videoGuideWalkthrough = false
             navigator.clear()
             selectedTab = TAB_VIDEO
+        } else {
+            videoGuideWalkthroughStartedEnabled = VideoGuide.startedEnabledAfter(
+                videoGuideWalkthrough,
+                videoTabEnabled,
+                videoGuideWalkthroughStartedEnabled,
+            )
         }
     }
     // Walkthrough left unanswered — Back from Appearance to the
@@ -6895,7 +6908,19 @@ private fun BitChordApp(
                     AppSettings.completeVideoGuide()
                 },
                 title = { Text(stringResource(R.string.video_guide_title)) },
-                text = { Text(stringResource(R.string.video_guide_body)) },
+                text = {
+                    // A replay can arrive with the tab already on;
+                    // "it is off for now" would be a lie then.
+                    Text(
+                        stringResource(
+                            if (videoTabEnabled) {
+                                R.string.video_guide_body_already_on
+                            } else {
+                                R.string.video_guide_body
+                            },
+                        ),
+                    )
+                },
                 confirmButton = {
                     TextButton(
                         onClick = {
