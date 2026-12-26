@@ -104,8 +104,9 @@ fun WatchUpNextHeader(
 /**
  * One Up-next row on the watch page, YouTube-clean: 16:9 thumbnail
  * with the stated duration as a chip in its corner, title (two lines
- * at most), channel under it, and the ⋮ menu at the edge. Nothing
- * else — no views, no dates, no avatar. The duration chip only stands
+ * at most), then "Channel • 1.2M views • 3 days ago" showing only
+ * what the source stated, and the ⋮ menu at the edge. No avatar.
+ * The duration chip only stands
  * where the source row stated a length; an unknown length shows
  * nothing rather than a guessed one.
  */
@@ -161,9 +162,14 @@ fun WatchUpNextRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (item.artist.isNotBlank()) {
+            val byline = listOfNotNull(
+                item.artist.takeIf { it.isNotBlank() },
+                item.viewCountText?.takeIf { it.isNotBlank() },
+                item.publishedText?.takeIf { it.isNotBlank() },
+            ).joinToString(" • ")
+            if (byline.isNotBlank()) {
                 Text(
-                    text = item.artist,
+                    text = byline,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

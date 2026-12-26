@@ -451,7 +451,13 @@ object VideoFeed {
         val items = songs.filter(::isPlayableHere).take(limit).map { song ->
             ShelfItem(
                 title = song.title,
-                subtitle = song.artist,
+                // YouTube-style line: "Channel • 1.2M views • 3 days
+                // ago", showing only what the source stated.
+                subtitle = listOfNotNull(
+                    song.artist.takeIf { it.isNotBlank() },
+                    song.viewCountText?.takeIf { it.isNotBlank() },
+                    song.publishedText?.takeIf { it.isNotBlank() },
+                ).joinToString(" • "),
                 thumbnailUrl = song.thumbnailUrl,
                 videoId = song.videoId,
                 browseId = null,

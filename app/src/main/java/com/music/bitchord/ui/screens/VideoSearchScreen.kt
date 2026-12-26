@@ -81,10 +81,16 @@ fun VideoSearchScreen(
             // own band, 16dp below the status bar, instead of
             // stacking under an empty header. Bani's phone verdict
             // on 35c55862: field far below the status bar.
+            // No bottom padding on the column: that hard-clipped
+            // the list above the nav/mini-player and left a solid
+            // black bar with the last row half-hidden (Bani's
+            // screenshot, 26 Dec 2026). The shared bottom padding
+            // rides inside the list instead, so rows scroll under
+            // the frosted bar and still clear it at rest — as the
+            // feed and Home already do.
             PaddingValues(
                 top = (contentPadding.calculateTopPadding() - VIDEO_SEARCH_LIFT)
                     .coerceAtLeast(0.dp),
-                bottom = contentPadding.calculateBottomPadding(),
             ),
         ),
     ) {
@@ -132,7 +138,7 @@ fun VideoSearchScreen(
                 contentPadding = PaddingValues(
                     start = PAGE_GUTTER,
                     end = PAGE_GUTTER,
-                    bottom = 24.dp,
+                    bottom = contentPadding.calculateBottomPadding() + 24.dp,
                 ),
             ) {
                 itemsIndexed(search.songs, key = { _, song -> song.videoId }) { index, song ->
