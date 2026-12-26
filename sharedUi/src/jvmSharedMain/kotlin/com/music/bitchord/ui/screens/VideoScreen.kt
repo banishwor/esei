@@ -123,12 +123,15 @@ fun VideoScreen(
                     }
                 }
             }
-            // A visible spinner while shelves load. The skeleton
-            // alone read as "nothing happening" on Bani's phone,
-            // and the pull-refresh indicator is deliberately empty
-            // (the top bar's puck is easy to miss), so first load
-            // and refresh both spin here, above whatever is shown.
-            if (state is UiState.Loading || refreshing) {
+            // A visible spinner while shelves first load. The
+            // skeleton alone read as "nothing happening" on Bani's
+            // phone, so first load spins here. A refresh does not:
+            // the frosted top bar already draws its pull-refresh
+            // puck, and with the title lifted into the bar's band
+            // both showed at once (Bani's screenshot, 26 Dec 2026)
+            // — one spinner per state, puck for refresh, this for
+            // first load.
+            if (state is UiState.Loading && !refreshing) {
                 item(key = "feed-loading") {
                     Box(
                         modifier = Modifier
