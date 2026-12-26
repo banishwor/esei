@@ -451,8 +451,28 @@ object StreamResolver {
                     // A live broadcast's adaptive URL is one window of a stream
                     // that keeps growing: it plays the few seconds that exist
                     // and then ends. Live is played from its HLS playlist.
-                    if (!isLiveUrl(found.url)) found
-                    else timed("$videoId live HLS") { liveHlsStream(videoId) } ?: found
+                    when {
+                        isLiveUrl(found.url) ->
+                            timed("$videoId live HLS") { liveHlsStream(videoId) } ?: found
+                        // Every InnerTubeX client offered a dubbed track (see
+                        // AudioTrackTag): extraction sees every language and
+                        // picks the original. The dub is kept should extraction
+                        // fail — wrong language beats silence.
+                        AudioTrackTag.isDubbed(found.url) -> {
+                            TrackLog.w(
+                                TAG,
+                                "InnerTubeX only offered a dubbed track for $videoId " +
+                                    "(${AudioTrackTag.parse(found.url).describe()}); extracting for the original",
+                            )
+                            runCatching {
+                                timed("$videoId newPipeStream") { newPipeStream(videoId, ::pickForQuality) }
+                            }.onFailure {
+                                if (it is CancellationException) throw it
+                                TrackLog.w(TAG, "extraction found no original for $videoId: ${it.message}; playing the dub")
+                            }.getOrNull() ?: found
+                        }
+                        else -> found
+                    }
                 }
                 ?: run {
                     TrackLog.w(TAG, "InnerTubeX found no usable stream for $videoId; falling back to extraction")
@@ -503,7 +523,11 @@ object StreamResolver {
             }
             throw e
         }
-        TrackLog.d(TAG, "TIMING $videoId total resolve: ${MonotonicClock.nowMs() - resolveStart}ms")
+        TrackLog.d(
+            TAG,
+            "TIMING $videoId total resolve: ${MonotonicClock.nowMs() - resolveStart}ms " +
+                "(audio track: ${AudioTrackTag.parse(stream.url).describe()})",
+        )
         return stream
     }
 
@@ -531,6 +555,12 @@ object StreamResolver {
         // The client the trial asks again: visionOS by name, as InnerTubeX's
         // own order may not come back to it; otherwise InnerTubeX's choice.
         var trialClient: String? = null
+        // A playable dubbed track, held while other clients are asked for the
+        // original: InnerTubeX scores formats without a language preference,
+        // so one client's pick can be a dub another client's is not. Returned
+        // only when nothing non-dubbed was found; the caller then tries
+        // extraction before accepting it. See AudioTrackTag.
+        var dubbedFallback: Stream? = null
         try {
             var attempt = 0
             while (attempt < INNERTUBEX_ATTEMPTS) {
@@ -557,8 +587,26 @@ object StreamResolver {
                 ipv4Trial = null
                 trialClient = null
                 if (verdict == Probe.OK) {
-                    TrackLog.d(TAG, "resolved $videoId via InnerTubeX ${found.profileId} @ ${found.kbps}kbps")
-                    return Stream(found.url, found.kbps, found.mimeType, found.loudnessDb)
+                    val tag = AudioTrackTag.parse(found.url)
+                    if (!tag.isDubbed) {
+                        TrackLog.d(
+                            TAG,
+                            "resolved $videoId via InnerTubeX ${found.profileId} @ ${found.kbps}kbps " +
+                                "(audio track: ${tag.describe()})",
+                        )
+                        return Stream(found.url, found.kbps, found.mimeType, found.loudnessDb)
+                    }
+                    TrackLog.w(
+                        TAG,
+                        "InnerTubeX ${found.profileId} picked a dubbed track for $videoId " +
+                            "(${tag.describe()}); asking other clients for the original",
+                    )
+                    if (dubbedFallback == null) {
+                        dubbedFallback = Stream(found.url, found.kbps, found.mimeType, found.loudnessDb)
+                    }
+                    skip += found.profileId
+                    attempt++
+                    continue
                 }
                 TrackLog.w(TAG, "InnerTubeX ${found.profileId} minted an unusable URL for $videoId: $verdict")
 
@@ -594,12 +642,18 @@ object StreamResolver {
             TrackLog.d(TAG, "$videoId: nothing from InnerTubeX's own order; asking visionOS by name")
             val last = askAndProbe(videoId, maxKbps, skip, requireM4a, uploaded = false, client = VISIONOS)
             if (last?.verdict == Probe.OK) {
-                TrackLog.d(TAG, "resolved $videoId via InnerTubeX ${last.found.profileId} @ ${last.found.kbps}kbps")
-                return Stream(last.found.url, last.found.kbps, last.found.mimeType, last.found.loudnessDb)
+                val tag = AudioTrackTag.parse(last.found.url)
+                TrackLog.d(
+                    TAG,
+                    "resolved $videoId via InnerTubeX ${last.found.profileId} @ ${last.found.kbps}kbps " +
+                        "(audio track: ${tag.describe()})",
+                )
+                val stream = Stream(last.found.url, last.found.kbps, last.found.mimeType, last.found.loudnessDb)
+                return if (tag.isDubbed) dubbedFallback ?: stream else stream
             }
             last?.let { TrackLog.w(TAG, "InnerTubeX ${it.found.profileId} minted an unusable URL for $videoId: ${it.verdict}") }
         }
-        return null
+        return dubbedFallback
     }
 
     private const val VISIONOS = InnerTubeXResolver.VISIONOS_CLIENT
@@ -902,8 +956,19 @@ object StreamResolver {
                 ?.takeIf { if (requireM4a) it.downloadExtension == "m4a" else it.downloadExtension == "webm" }
             if (found != null) {
                 offered = true
-                if (found.kbps <= maxKbps) return@withContext found
-                TrackLog.d(TAG, "InnerTubeX's ${found.kbps}kbps is over the ${maxKbps}kbps download ceiling for $videoId")
+                // A dubbed track is not the download either: extraction below
+                // picks the original, and this stays the fallback. See
+                // AudioTrackTag.
+                if (found.kbps <= maxKbps && !AudioTrackTag.isDubbed(found.url)) return@withContext found
+                if (AudioTrackTag.isDubbed(found.url)) {
+                    TrackLog.w(
+                        TAG,
+                        "InnerTubeX picked a dubbed track to download $videoId " +
+                            "(${AudioTrackTag.parse(found.url).describe()}); extracting for the original",
+                    )
+                } else {
+                    TrackLog.d(TAG, "InnerTubeX's ${found.kbps}kbps is over the ${maxKbps}kbps download ceiling for $videoId")
+                }
             }
 
             // The failsafe changes how the URL is found, not which container the
@@ -918,7 +983,7 @@ object StreamResolver {
                     val matching = candidates.filter {
                         if (requireM4a) it.second.isM4a else it.second.isWebmOpus
                     }
-                    underCeiling(matching, maxKbps)
+                    AudioTrackTag.pickPreferringOriginal(matching, maxKbps) { it.content.orEmpty() }
                         ?.also { offered = true }
                 }
             }.onSuccess { return@withContext it }
@@ -933,24 +998,12 @@ object StreamResolver {
     // ---- Format selection ---------------------------------------------------
 
     /**
-     * Highest stream at or under the ceiling set for the connection in use; if
-     * everything is above it (e.g. Low on a track that only has 130kbps+), take
-     * the cheapest available rather than failing.
+     * Highest stream at or under the ceiling, original-language track first:
+     * extraction lists every language at the same itags and a dub can outrank
+     * the original on bitrate alone. See [AudioTrackTag.pickPreferringOriginal].
      */
-    private fun <T> pickForQuality(candidates: List<Pair<Int, T>>): T? =
-        underCeiling(candidates, maxKbps())
-
-    /**
-     * Highest of [candidates] at or under [maxKbps]; if everything is above it
-     * — Standard on a track whose AAC ladder starts at 256, say — the cheapest
-     * available, because a rung over budget still beats no audio at all.
-     */
-    private fun <T> underCeiling(candidates: List<Pair<Int, T>>, maxKbps: Int): T? {
-        if (candidates.isEmpty()) return null
-        val withinBudget = candidates.filter { it.first <= maxKbps }
-        return (withinBudget.maxByOrNull { it.first } ?: candidates.minByOrNull { it.first })
-            ?.second
-    }
+    private fun pickForQuality(candidates: List<Pair<Int, AudioStream>>): AudioStream? =
+        AudioTrackTag.pickPreferringOriginal(candidates, maxKbps()) { it.content.orEmpty() }
 
     // ---- Player JavaScript ----------------------------------------------------
 
@@ -1349,10 +1402,13 @@ object StreamResolver {
                 }
             val stream = select(candidates.map { it.averageBitrate to it })
                 ?: error("Track unavailable: no audio streams")
+            val tracks = candidates.map { AudioTrackTag.parse(it.content.orEmpty()).describe() }.distinct()
             TrackLog.d(
                 TAG,
                 "NewPipe picked ${stream.format?.name} @ ${stream.averageBitrate}kbps " +
-                    "(extraction held the gate ${MonotonicClock.nowMs() - waited}ms)",
+                    "(audio track: ${AudioTrackTag.parse(stream.content.orEmpty()).describe()}" +
+                    (if (tracks.size > 1) ", offered: ${tracks.joinToString()}" else "") +
+                    "; extraction held the gate ${MonotonicClock.nowMs() - waited}ms)",
             )
             // stream.content is already playable, not raw: YoutubeStreamExtractor
             // resolves the signature cipher and the `n` parameter itself while
