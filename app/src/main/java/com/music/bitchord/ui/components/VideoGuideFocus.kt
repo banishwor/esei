@@ -23,7 +23,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -44,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /**
  * Focus mode for the Video guide walkthrough (Bani, 26 Dec 2026):
@@ -70,6 +75,21 @@ fun VideoGuideFocusOverlay(
         label = "guideHandPulse",
     )
     val primary = MaterialTheme.colorScheme.primary
+    // Safe recovery: if the target never reports bounds (row below
+    // the viewport and auto-scroll could not compose it, layout
+    // change, rotation), a null target must not trap the user —
+    // every tap swallowed, Back blocked, no caption. After a grace
+    // period for normal layout/scroll, the caption stands on its
+    // own and any tap advances the step exactly as tapping the
+    // target would. The guide stays compulsory; it just cannot
+    // dead-end on a bounds failure.
+    var recovery by remember(target) { mutableStateOf(false) }
+    LaunchedEffect(target) {
+        if (target == null) {
+            delay(1500)
+            recovery = true
+        }
+    }
     Box(
         modifier
             .fillMaxSize()
@@ -78,10 +98,11 @@ fun VideoGuideFocusOverlay(
                 contentDescription = caption
                 onClick(label = caption) { onTargetTap(); true }
             }
-            .pointerInput(target, origin) {
+            .pointerInput(target, origin, recovery) {
                 detectTapGestures { tap ->
                     val local = target?.translate(-origin)
-                    if (local != null && local.inflate(12f).contains(tap)) onTargetTap()
+                    if (recovery && local == null) onTargetTap()
+                    else if (local != null && local.inflate(12f).contains(tap)) onTargetTap()
                     // Everywhere else: swallowed. Focus means focus.
                 }
             },
@@ -109,6 +130,21 @@ fun VideoGuideFocusOverlay(
                     cornerRadius = CornerRadius(18f, 18f),
                     style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f),
                 )
+            }
+        }
+        if (target == null && recovery) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .padding(horizontal = 24.dp, vertical = 96.dp)
+                    .widthIn(max = 420.dp)
+                    .border(1.dp, primary.copy(alpha = 0.5f), RoundedCornerShape(16.dp)),
+            ) {
+                Text(caption, style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(16.dp))
             }
         }
         if (target != null) {
