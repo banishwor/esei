@@ -87,4 +87,12 @@ object VideoGuide {
      */
     fun walkthroughLeft(walkthrough: Boolean, onAppearancePage: Boolean): Boolean =
         walkthrough && !onAppearancePage
+
+    /**
+     * The user asked to see the guide again (Settings replay row):
+     * re-arm it as an update offer, so it appears at the next
+     * natural moment whatever state it had reached. The Video tab
+     * switch itself is untouched.
+     */
+    fun replayed(): VideoGuideState = VideoGuideState.PENDING_UPDATE
 }

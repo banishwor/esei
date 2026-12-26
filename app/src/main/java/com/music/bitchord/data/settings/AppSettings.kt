@@ -2256,6 +2256,12 @@ object AppSettings {
             .apply()
     }
 
+    /** Replay the guide on demand from Settings; switch untouched. */
+    fun replayVideoGuide() {
+        videoGuideState.value = VideoGuide.replayed()
+        prefs.edit().putString(KEY_VIDEO_GUIDE_STATE, videoGuideState.value.name).apply()
+    }
+
     /** The guide was skipped or finished: off stays, never nag again. */
     fun completeVideoGuide() {
         videoGuideState.value = VideoGuideState.DONE

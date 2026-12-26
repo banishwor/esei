@@ -107,6 +107,27 @@ class VideoGuideTest {
     }
 
     @Test
+    fun replayRearmsGuideFromDone() {
+        // Settings replay: a finished/skipped guide is offered
+        // again at the next natural moment, never mid-song.
+        assertEquals(VideoGuideState.PENDING_UPDATE, VideoGuide.replayed())
+        assertTrue(
+            VideoGuide.shouldShow(
+                VideoGuide.replayed(),
+                onboardingComplete = true,
+                atNaturalMoment = true,
+            ),
+        )
+        assertFalse(
+            VideoGuide.shouldShow(
+                VideoGuide.replayed(),
+                onboardingComplete = true,
+                atNaturalMoment = false,
+            ),
+        )
+    }
+
+    @Test
     fun leavingWalkthroughIsSkip() {
         // On the Appearance page the walkthrough is still live:
         // the spotlight stands until the switch or Skip answers.

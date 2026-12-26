@@ -675,6 +675,10 @@ private fun BitChordApp(
     val videoGuideState by AppSettings.videoGuideState.collectAsStateWithLifecycle()
     var showVideoGuidePrompt by rememberSaveable { mutableStateOf(false) }
     var videoGuideWalkthrough by rememberSaveable { mutableStateOf(false) }
+    // Replay can start with the tab already on: only an off-to-on
+    // tap during the walkthrough lands on the tab, or the replay
+    // would jump away before the spotlight is ever seen.
+    var videoGuideWalkthroughStartedEnabled by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(videoTabEnabled) {
         if (!videoTabEnabled) {
             showWatchPage = false
@@ -2827,7 +2831,9 @@ private fun BitChordApp(
     // guide is already DONE in AppSettings; land on the tab that
     // just appeared so the result is visible.
     LaunchedEffect(videoTabEnabled, videoGuideWalkthrough) {
-        if (videoGuideWalkthrough && videoTabEnabled) {
+        if (videoGuideWalkthrough && videoTabEnabled &&
+            !videoGuideWalkthroughStartedEnabled
+        ) {
             videoGuideWalkthrough = false
             navigator.clear()
             selectedTab = TAB_VIDEO
@@ -3705,6 +3711,11 @@ private fun BitChordApp(
                                     onSkipVideoGuide = {
                                         videoGuideWalkthrough = false
                                         AppSettings.completeVideoGuide()
+                                    },
+                                    onReplayVideoGuide = {
+                                        AppSettings.replayVideoGuide()
+                                        navigator.clear()
+                                        selectedTab = TAB_HOME
                                     },
                                 )
                             } else if (page != null) {
@@ -6889,6 +6900,7 @@ private fun BitChordApp(
                     TextButton(
                         onClick = {
                             showVideoGuidePrompt = false
+                            videoGuideWalkthroughStartedEnabled = videoTabEnabled
                             videoGuideWalkthrough = true
                             navigator.pushAll(
                                 AppRoute.Settings,

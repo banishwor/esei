@@ -249,6 +249,8 @@ fun SettingsScreen(
      */
     highlightVideoTab: Boolean = false,
     onSkipVideoGuide: () -> Unit = {},
+    /** Re-arm the Video guide and go Home, where it is offered. */
+    onReplayVideoGuide: () -> Unit = {},
 ) {
     val context = LocalContext.current
 
@@ -1570,6 +1572,17 @@ fun SettingsScreen(
                             )
                         },
                         onClick = { AppSettings.setVideoTabEnabled(!videoTabEnabled) },
+                    )
+                }
+            }
+            if (!highlightVideoTab) {
+                val replayGuideTitle = stringResource(R.string.video_guide_replay)
+                row(replayGuideTitle, "video", "guide", "replay", "walkthrough", "show") {
+                    SettingsRow(
+                        icon = SfIcons.Video,
+                        title = replayGuideTitle,
+                        subtitle = stringResource(R.string.video_guide_replay_subtitle),
+                        onClick = onReplayVideoGuide,
                     )
                 }
             }
