@@ -87,4 +87,39 @@ object VideoGuide {
      */
     fun walkthroughLeft(walkthrough: Boolean, onAppearancePage: Boolean): Boolean =
         walkthrough && !onAppearancePage
+
+    /**
+     * The user asked to see the guide again (Settings replay row):
+     * re-arm it as an update offer, so it appears at the next
+     * natural moment whatever state it had reached. The Video tab
+     * switch itself is untouched.
+     */
+    fun replayed(): VideoGuideState = VideoGuideState.PENDING_UPDATE
+
+    /**
+     * Whether the walkthrough ends by landing on the Video tab:
+     * only a genuine off-to-on tap during it. A replay that
+     * started with the tab already on ([startedEnabled]) must
+     * not jump away before the spotlight is seen — it ends with
+     * the banner's Done, Skip, or Back instead.
+     */
+    fun walkthroughCompletes(
+        walkthrough: Boolean,
+        tabEnabled: Boolean,
+        startedEnabled: Boolean,
+    ): Boolean = walkthrough && tabEnabled && !startedEnabled
+
+    /**
+     * The started-enabled flag after the switch moves during the
+     * walkthrough. Turning the tab off mid-walkthrough re-arms
+     * completion, so turning it back on is a genuine off-to-on
+     * tap that ends the walkthrough — without this, an
+     * already-on replay that toggles off and on again is stuck
+     * in the spotlight until Skip or Back.
+     */
+    fun startedEnabledAfter(
+        walkthrough: Boolean,
+        tabEnabled: Boolean,
+        startedEnabled: Boolean,
+    ): Boolean = if (walkthrough && !tabEnabled) false else startedEnabled
 }

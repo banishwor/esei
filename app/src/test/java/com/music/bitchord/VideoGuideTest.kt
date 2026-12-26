@@ -107,6 +107,68 @@ class VideoGuideTest {
     }
 
     @Test
+    fun replayRearmsGuideFromDone() {
+        // Settings replay: a finished/skipped guide is offered
+        // again at the next natural moment, never mid-song.
+        assertEquals(VideoGuideState.PENDING_UPDATE, VideoGuide.replayed())
+        assertTrue(
+            VideoGuide.shouldShow(
+                VideoGuide.replayed(),
+                onboardingComplete = true,
+                atNaturalMoment = true,
+            ),
+        )
+        assertFalse(
+            VideoGuide.shouldShow(
+                VideoGuide.replayed(),
+                onboardingComplete = true,
+                atNaturalMoment = false,
+            ),
+        )
+    }
+
+    @Test
+    fun replayAlreadyOnCompletesOnlyOnGenuineOffToOn() {
+        // Started off, tapped on: the original walkthrough end.
+        assertTrue(
+            VideoGuide.walkthroughCompletes(
+                walkthrough = true, tabEnabled = true, startedEnabled = false,
+            ),
+        )
+        // Replay started already on: no jump before the spotlight
+        // is seen; Done/Skip/Back ends it instead.
+        assertFalse(
+            VideoGuide.walkthroughCompletes(
+                walkthrough = true, tabEnabled = true, startedEnabled = true,
+            ),
+        )
+        // Toggling off mid-walkthrough re-arms completion…
+        val rearmed = VideoGuide.startedEnabledAfter(
+            walkthrough = true, tabEnabled = false, startedEnabled = true,
+        )
+        assertFalse(rearmed)
+        // …so turning it back on completes and lands on the tab,
+        // instead of leaving the spotlight stuck.
+        assertTrue(
+            VideoGuide.walkthroughCompletes(
+                walkthrough = true, tabEnabled = true, startedEnabled = rearmed,
+            ),
+        )
+        // Outside a walkthrough nothing completes and the flag
+        // is left alone for the next Show me to set fresh.
+        assertFalse(
+            VideoGuide.walkthroughCompletes(
+                walkthrough = false, tabEnabled = true, startedEnabled = false,
+            ),
+        )
+        assertTrue(
+            VideoGuide.startedEnabledAfter(
+                walkthrough = false, tabEnabled = false, startedEnabled = true,
+            ),
+        )
+    }
+
+    @Test
     fun leavingWalkthroughIsSkip() {
         // On the Appearance page the walkthrough is still live:
         // the spotlight stands until the switch or Skip answers.
