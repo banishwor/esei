@@ -15,9 +15,10 @@ import com.music.bitchord.data.model.toSong
  *
  * Order is the product decision, so it lives in one pure function the
  * ordering test can pin: most-searched first, then the last five played,
- * then the Manipuri default shelf. Personal shelves come before the
- * default so that when [dedupedByVideoId] keeps one copy of an upload,
- * the personal copy is the one that wins.
+ * then the channel-seeded default shelves (Manipuri, then Hindi and
+ * English fill). Personal shelves come before the defaults so that when
+ * [dedupedByVideoId] keeps one copy of an upload, the personal copy is
+ * the one that wins.
  *
  * Native shelves only: a title, 16:9 cards, title and credit. No views,
  * dates, avatars or Shorts — nothing that would make this feel like a
@@ -25,33 +26,105 @@ import com.music.bitchord.data.model.toSong
  */
 object VideoFeed {
 
-    /** Bani's seed for the default shelf, Videos filter, last month. */
-    const val DEFAULT_QUERY = "Manipur Song"
+    /**
+     * One official channel seeding a default shelf: the name as the
+     * channel states it (the sanity check the fetch side reports
+     * against — a fetched uploads page credited to a different name
+     * drops that channel, never guesses a replacement) and its
+     * channel id. Bani's order, 25-26 Dec 2026: search-seeded
+     * defaults are rejected (unofficial/spam uploads); all three
+     * defaults are official channels only, implement first and
+     * add/remove from the told list later. Every id below was
+     * verified before landing (65 channels: Manipuri 20, Hindi 19,
+     * English 26; H360 PICTURES from Bani's supplied link).
+     */
+    data class DefaultChannel(val name: String, val channelId: String)
+
+    val MANIPURI_CHANNELS = listOf(
+        DefaultChannel("MAMI TAIBANG", "UCVzMjM4S_VyeUm2XqVvhGpQ"),
+        DefaultChannel("SANDON RECORDS", "UCCOvRxshdh4YxUIwr8bjZEA"),
+        DefaultChannel("Laishram Pictures", "UCGsoLLKeuaLegVfIsCxN_4g"),
+        DefaultChannel("The BR Entertainment", "UCHjBmLoPsVECWk2M2fKzvBg"),
+        DefaultChannel("YOUNG FILM PRODUCTION", "UCeqeLHhKI-23HzVGom4nAjA"),
+        DefaultChannel("Sirius Films", "UCeP7LzT_PM6aei0yv-shh2w"),
+        DefaultChannel("Epom Studios", "UC8CrSfF0Mo12swboUt4s-PQ"),
+        DefaultChannel("Epom Media", "UCnP_0WRETLkxfZhepPTQbBw"),
+        DefaultChannel("MFDC-Mobile Film Distribution Center", "UCSkJZcU5TP_tXDVrruAZy_Q"),
+        DefaultChannel("THOUNA", "UC8YoUNQa5Vb1hbwHouJjsww"),
+        DefaultChannel("GBDA Production House", "UCGIdc7YbUZawWFty2ElfUKQ"),
+        DefaultChannel("Lanchenbi Leima", "UCDPZsr_9lTT7A5XmLavA1Aw"),
+        DefaultChannel("KOHENSOME COLLECTION", "UCFMn7O4Ur_JZMepslngswAw"),
+        DefaultChannel("Pushparani Huidrom", "UCuTbukc2DD90JLItnaSqVHA"),
+        DefaultChannel("AJ Maisnam", "UC_9Xswmy4DVul27gYyGkK2g"),
+        DefaultChannel("KHUMAN SALAI FILM PRODUCTION", "UC7q75Y60fsq4IsceCDtasQA"),
+        DefaultChannel("LIKLAM FILM PRODUCTION", "UC2fJdqYAIhfQOi0IMctLDKg"),
+        DefaultChannel("KR FILMS PRODUCTION", "UCAidrfS4wsWgDV_msVe_D7g"),
+        DefaultChannel("Arbin Soibam", "UCXB84azuy16CWqJroyTztfA"),
+        DefaultChannel("H360 PICTURES", "UCZnc7GjdVWPMFNmEDNu4MpA"),
+    )
+
+    val HINDI_CHANNELS = listOf(
+        DefaultChannel("T-Series", "UCq-Fj5jknLsUf-MWSy4_brA"),
+        DefaultChannel("Zee Music Company", "UCFFbwnve3yF62-tVXkTyHqg"),
+        DefaultChannel("Sony Music India", "UC56gTxNs4f9xZ7Pa2i5xNzg"),
+        DefaultChannel("Saregama Music", "UC_A7K2dXFsTMAciGmnNxy-Q"),
+        DefaultChannel("Tips Official", "UCJrDMFOdv1I2k8n9oK_V21w"),
+        DefaultChannel("Ishtar Music", "UCWi_65E_L8tQZ34C6wVAlpQ"),
+        DefaultChannel("YRF", "UCbTLwN10NoCU4WDzLf1JMOA"),
+        DefaultChannel("Dharma Productions", "UCKQKIY2YlI4L5QVg7hhfjrQ"),
+        DefaultChannel("Warner Music India", "UC507uEmHkM4ZRoEYswIqMFQ"),
+        DefaultChannel("Universal Music India", "UCye6Oz0mg46S362LwARGVcA"),
+        DefaultChannel("Times Music", "UCo07fumrTn1w4AxcU4j_uDw"),
+        DefaultChannel("Speed Records", "UCOsyDsO5tIt-VZ1iwjdQmew"),
+        DefaultChannel("White Hill Music", "UCxQRUQmsAHA5GMAI4nddx_w"),
+        DefaultChannel("Desi Music Factory", "UCLtNvbkqea8wN_kGtfgx_Mw"),
+        DefaultChannel("Shemaroo Filmi Gaane", "UCP6uH_XlsxrXwZQ4DlqbqPg"),
+        DefaultChannel("Ultra Bollywood", "UCmL1WlDI8UkXDXCXcBQN9CA"),
+        DefaultChannel("Goldmines Gaane Sune Ansune", "UCtW7qWjpCZ8zps-Cf2NF26w"),
+        DefaultChannel("Rajshri", "UCEKWXRsfUHkan-D_ljU8Asw"),
+        DefaultChannel("Eros Universe", "UCX52tYZiEh_mHoFja3Veciw"),
+    )
+
+    val ENGLISH_CHANNELS = listOf(
+        DefaultChannel("Taylor Swift", "UCqECaJ8Gagnn7YCbPEzWH6g"),
+        DefaultChannel("Ed Sheeran", "UC0C-w0YjGpqDXGB8IHb662A"),
+        DefaultChannel("Billie Eilish", "UCiGm_E4ZwYSHV3bcW1pnSeQ"),
+        DefaultChannel("Ariana Grande", "UC9CoOnJkIBMdeijd9qYoT_g"),
+        DefaultChannel("The Weeknd", "UC0WP5P-ufpRfjbNrmOWwLBQ"),
+        DefaultChannel("Dua Lipa", "UC-J-KZfRV8c13fOCkhXdLiQ"),
+        DefaultChannel("Bruno Mars", "UCoUM-UJ7rirJYP8CQ0EIaHA"),
+        DefaultChannel("Justin Bieber", "UCIwFjwMjI0y7PDBVEO9-bkQ"),
+        DefaultChannel("EminemMusic", "UCfM3zsQsOnfWNUppiycmBuw"),
+        DefaultChannel("Adele", "UCsRM0YB_dabtEPGPTKo-gcw"),
+        DefaultChannel("Coldplay", "UCDPM_n1atn2ijUwHd0NNRQw"),
+        DefaultChannel("ImagineDragons", "UCT9zcQNlyht7fRlcjmflRSA"),
+        DefaultChannel("Maroon 5", "UCBVjMGOIkavEAhyqpxJ73Dw"),
+        DefaultChannel("Shawn Mendes", "UCAvCL8hyXjSUHKEGuUPr1BA"),
+        DefaultChannel("Selena Gomez", "UCPNxhDvTcytIdvwXWAm43cA"),
+        DefaultChannel("Camila Cabello", "UCio_FVgKVgqcHrRiXDpnqbw"),
+        DefaultChannel("Post Malone", "UCeLHszkByNZtPKcaVXOCOQQ"),
+        DefaultChannel("Drake", "UCByOQJjav0CUDwxCk-jVNRQ"),
+        DefaultChannel("Rihanna", "UCcgqSM4YEo5vVQpqwN-MaNw"),
+        DefaultChannel("Beyoncé", "UCuHzBCaKmtaLcRAOoazhCPA"),
+        DefaultChannel("Lady Gaga", "UCNL1ZadSjHpjm4q9j2sVtOA"),
+        DefaultChannel("Katy Perry", "UCYvmuw-JtVrTZQ-7Y4kd63Q"),
+        DefaultChannel("OneRepublic", "UCi4EDAgjULwwNBHOg1aaCig"),
+        DefaultChannel("Charlie Puth", "UCwppdrjsBPAZg5_cUwQjfMQ"),
+        DefaultChannel("Alan Walker", "UCJrOtniJ0-NWz37R30urifQ"),
+        DefaultChannel("Marshmello", "UCEdvpU2pFRCVqU6yIPyTpMQ"),
+    )
 
     /**
-     * Asked only when the last-month answer is thin. Same last-month
-     * window as the seed (see [backupQuery]): the backup widens the
-     * wording, never the date — an all-time answer would refill the
-     * "New Manipuri songs" shelf with old uploads, and a short shelf
-     * is fine.
+     * The one search that still seeds anything: Manipuri keeps
+     * [MANIPURI_SEARCH_EXTRAS] cards from a plain-YouTube
+     * "Manipur Song" search (never YT Music — Video tab is full
+     * YouTube) under the channel cards, deduped against them.
+     * Hindi/English are channel-only, no search at all.
      */
-    const val BACKUP_QUERY = "Manipuri song"
+    const val MANIPURI_EXTRAS_QUERY = "Manipur Song"
 
-    /**
-     * Fill defaults under the Manipuri shelf, so a fresh install's
-     * Video tab does not look empty. Same rules as Manipuri —
-     * Videos filter, last month, song length — and the same
-     * thin-answer backup widening the wording, never the date.
-     * "New … Song" seeds ask for this month's uploads in so many
-     * words; the plain backup catches what the "New" wording
-     * misses. Manipuri always stands first and longest: these
-     * two drop as soon as the personal shelves can fill the page
-     * (see [PERSONAL_FILL_LIMIT]).
-     */
-    const val HINDI_QUERY = "New Hindi Song"
-    const val HINDI_BACKUP_QUERY = "Hindi Song"
-    const val ENGLISH_QUERY = "New English Song"
-    const val ENGLISH_BACKUP_QUERY = "English Song"
+    /** Search-extra cards under the Manipuri channel cards. */
+    const val MANIPURI_SEARCH_EXTRAS = 2
 
     /**
      * Personal cards (most-searched + listen-again) at or above
@@ -63,11 +136,9 @@ object VideoFeed {
     /** Cards on the subscriptions shelf. */
     const val SUBSCRIPTIONS_LIMIT = 20
 
-    /** Fewer playable defaults than this and the backup query is asked too. */
-    const val THIN_DEFAULT = 5
 
     /**
-     * Bani's cap for the default Manipur shelf: songs only, ten
+     * Bani's cap for the default shelves: songs only, ten
      * minutes at most. This shelf alone carries the cap — the Video
      * tab's own search and the channel shelf keep every length.
      */
@@ -85,23 +156,6 @@ object VideoFeed {
      */
     const val RECENT_FETCH = 20
 
-    /**
-     * The default query with YouTube's upload-date operator for the last
-     * month. YouTube Music's search params carry no date filter of their
-     * own (the Videos params encode type only), so the date rides in the
-     * query text, as it does on youtube.com. [today] is ISO `yyyy-MM-dd`,
-     * passed in so this stays pure and testable.
-     */
-    fun defaultQuery(today: String): String = lastMonthQuery(DEFAULT_QUERY, today)
-
-    /** The backup seed under the same last-month window; see [BACKUP_QUERY]. */
-    fun backupQuery(today: String): String = lastMonthQuery(BACKUP_QUERY, today)
-
-    /** Fill-default seeds under the same last-month window. */
-    fun hindiQuery(today: String): String = lastMonthQuery(HINDI_QUERY, today)
-    fun hindiBackupQuery(today: String): String = lastMonthQuery(HINDI_BACKUP_QUERY, today)
-    fun englishQuery(today: String): String = lastMonthQuery(ENGLISH_QUERY, today)
-    fun englishBackupQuery(today: String): String = lastMonthQuery(ENGLISH_BACKUP_QUERY, today)
 
     /**
      * How many personal cards [assemble] would stand: the count
@@ -130,17 +184,66 @@ object VideoFeed {
      * rows only, Shorts out, repeats keep their first copy. No
      * ten-minute cap: these are channels the user chose.
      */
-    fun subscriptionSongs(channels: List<List<Song>>): List<Song> {
-        val perChannel = channels.map { playableVideos(it).distinctBy { song -> song.videoId } }
+    fun subscriptionSongs(channels: List<List<Song>>): List<Song> =
+        roundRobin(channels, SUBSCRIPTIONS_LIMIT, ::playableVideos)
+
+    /**
+     * One channel-seeded default shelf from each official
+     * channel's uploads, newest first per channel. Same
+     * round-robin-by-rank merge as subscriptions — a [Song]
+     * carries no upload date, so this is rank order, never a
+     * claimed newest-first across channels, which is why the
+     * shelf titles dropped "New". Unlike subscriptions the
+     * default rules apply per channel before ranking: stated
+     * length over a minute and at most [DEFAULT_MAX_SECONDS],
+     * missing duration drops (the Shorts/compilation guard
+     * cannot be verified without it), so a channel whose newest
+     * upload is a Short or a compilation contributes its newest
+     * song instead of wasting its rank.
+     */
+    fun channelSeededSongs(
+        channels: List<List<Song>>,
+        limit: Int = DEFAULT_LIMIT,
+    ): List<Song> = roundRobin(channels, limit, ::defaultVideos)
+
+    /**
+     * The Manipuri shelf: channel cards first, then up to
+     * [MANIPURI_SEARCH_EXTRAS] plain-YouTube search extras under
+     * them. An extra already standing as a channel card is
+     * skipped for the next extra (dedupe-next), never shown
+     * twice; extras obey the same 1-10 minute stated-length
+     * rules. Channel cards leave exactly the extras' room —
+     * and backfill it when fewer extras stand, so Manipuri
+     * stays the longest default either way.
+     */
+    fun manipuriSongs(channels: List<List<Song>>, searchExtras: List<Song>): List<Song> {
+        val channelSongs = channelSeededSongs(channels)
+        val head = channelSongs.take(DEFAULT_LIMIT - MANIPURI_SEARCH_EXTRAS)
+        val standing = head.map { it.videoId }.toSet()
+        val extras = defaultVideos(searchExtras)
+            .distinctBy { it.videoId }
+            .filter { it.videoId !in standing }
+            .take(MANIPURI_SEARCH_EXTRAS)
+        val backfill = channelSongs.drop(head.size)
+            .filter { song -> extras.none { it.videoId == song.videoId } }
+        return (head + extras + backfill).take(DEFAULT_LIMIT)
+    }
+
+    private fun roundRobin(
+        channels: List<List<Song>>,
+        limit: Int,
+        filter: (List<Song>) -> List<Song>,
+    ): List<Song> {
+        val perChannel = channels.map { filter(it).distinctBy { song -> song.videoId } }
         val out = mutableListOf<Song>()
         var rank = 0
-        while (out.size < SUBSCRIPTIONS_LIMIT) {
+        while (out.size < limit) {
             var added = false
             for (uploads in perChannel) {
                 uploads.getOrNull(rank)?.let {
                     out += it
                     added = true
-                    if (out.size >= SUBSCRIPTIONS_LIMIT) break
+                    if (out.size >= limit) break
                 }
             }
             if (!added) break
@@ -149,25 +252,7 @@ object VideoFeed {
         return out.distinctBy { it.videoId }
     }
 
-    private fun lastMonthQuery(seed: String, today: String): String {
-        val (year, month, day) = today.split("-").map { it.toInt() }
-        // One calendar month back, clamped by construction: the operator
-        // only needs the month boundary, not an exact day count.
-        val fromYear = if (month == 1) year - 1 else year
-        val fromMonth = if (month == 1) 12 else month - 1
-        val fromDay = minOf(day, 28)
-        return "$seed after:%04d-%02d-%02d".format(fromYear, fromMonth, fromDay)
-    }
 
-    /**
-     * Whether [songs] are too few to stand as the default shelf
-     * alone. Counted after the ten-minute cap and by distinct
-     * upload, so a page of long compilations — or five copies of
-     * one song — still asks the backup query instead of standing
-     * as a shelf that then filters down to almost nothing.
-     */
-    fun isThin(songs: List<Song>): Boolean =
-        defaultVideos(songs).distinctBy { it.videoId }.size < THIN_DEFAULT
 
     /**
      * The feed, in order. Any source may be empty — a fresh install has
@@ -182,26 +267,30 @@ object VideoFeed {
      * and a confirmed video of unknown length are all left off rather
      * than presented as videos. Ranking among the confirmed is the
      * personal ranking, untouched. [recent] is last-played, newest
-     * first. [defaults] is the seed search's video rows, backup rows
-     * already appended by the caller when the last-month answer was
-     * thin; the default shelf keeps songs only — stated length over
-     * a minute and at most [DEFAULT_MAX_SECONDS] — so long
-     * compilations and full-programme uploads stay off it. The cap
-     * is this shelf's alone: personal shelves keep what the user
-     * actually searched and played, at any length.
+     * first. [manipuriChannels] / [hindiChannels] / [englishChannels]
+     * are one uploads list per official channel (see
+     * [MANIPURI_CHANNELS] and friends), merged round-robin by rank
+     * by [channelSeededSongs]; [manipuriExtras] is the plain-YouTube
+     * search answer Manipuri alone still takes extras from. Default
+     * shelves keep songs only — stated length over a minute and at
+     * most [DEFAULT_MAX_SECONDS] — so long compilations and
+     * full-programme uploads stay off them. The cap is the defaults'
+     * alone: personal shelves keep what the user actually searched
+     * and played, at any length.
      */
     fun assemble(
         mostSearched: List<SearchHistoryEntity>,
         recent: List<Song>,
-        defaults: List<Song>,
+        manipuriChannels: List<List<Song>>,
         mostSearchedTitle: String,
         recentTitle: String,
         defaultTitle: String,
         subscriptions: List<List<Song>> = emptyList(),
         subscriptionsTitle: String = "",
-        hindiDefaults: List<Song> = emptyList(),
+        manipuriExtras: List<Song> = emptyList(),
+        hindiChannels: List<List<Song>> = emptyList(),
         hindiTitle: String = "",
-        englishDefaults: List<Song> = emptyList(),
+        englishChannels: List<List<Song>> = emptyList(),
         englishTitle: String = "",
     ): List<HomeShelf> {
         // Fill-only: Hindi/English stand only while the personal
@@ -222,11 +311,11 @@ object VideoFeed {
             // The user's own channels, above every default shelf.
             if (subscriptionsTitle.isBlank()) null
             else shelf(subscriptionsTitle, subscriptionSongs(subscriptions), SUBSCRIPTIONS_LIMIT),
-            shelf(defaultTitle, defaultVideos(defaults), DEFAULT_LIMIT),
+            shelf(defaultTitle, manipuriSongs(manipuriChannels, manipuriExtras), DEFAULT_LIMIT),
             if (!fill || hindiTitle.isBlank()) null
-            else shelf(hindiTitle, defaultVideos(hindiDefaults), DEFAULT_LIMIT),
+            else shelf(hindiTitle, channelSeededSongs(hindiChannels), DEFAULT_LIMIT),
             if (!fill || englishTitle.isBlank()) null
-            else shelf(englishTitle, defaultVideos(englishDefaults), DEFAULT_LIMIT),
+            else shelf(englishTitle, channelSeededSongs(englishChannels), DEFAULT_LIMIT),
         )
         // Shorts and non-videos are filtered before this call (see
         // playableVideos and shelf), personal shelves are already first,

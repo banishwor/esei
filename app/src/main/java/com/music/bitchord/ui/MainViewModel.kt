@@ -16,6 +16,7 @@ import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.TopPicks
+import com.music.bitchord.data.VideoChannelList
 import com.music.bitchord.data.VideoFeed
 import com.music.bitchord.data.VideoYouTubeSearch
 import com.music.bitchord.data.AppleArtistPhotos
@@ -25,7 +26,6 @@ import com.music.bitchord.data.stats.ListeningStats
 import com.music.bitchord.data.stats.ReplayPeriod
 import android.util.Log
 import java.io.File
-import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
@@ -2017,62 +2017,77 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Phase 1B feed assembly. Personal sources are local and instant;
-     * the default shelf is one seed search (Videos filter, last month),
-     * with the backup wording asked — under the same last-month
-     * window — only when that answer is thin. A failed seed search still leaves the personal shelves
-     * standing; only a feed with nothing at all is an error.
+     * Phase 1B feed assembly. Personal sources are local and
+     * instant; the default shelves are channel-seeded — each
+     * official channel's uploads (see [VideoChannelList] for
+     * which list stands), merged round-robin by rank in
+     * [VideoFeed.assemble], with Manipuri alone taking up to
+     * two plain-YouTube search extras under its channel
+     * cards. Hindi/English are fill-only: fetched only while
+     * the personal shelves are thin, so a grown feed never
+     * pays for uploads pages whose shelves would drop. A
+     * failed channel contributes nothing; only a feed with
+     * nothing at all is an error.
      */
     private suspend fun fetchVideo(identity: String?, generation: Int) {
         val mostSearched = SearchHistory.mostSearched(20)
         val recent = runCatching { ListeningStats.recentTracks(VideoFeed.RECENT_FETCH) }
             .getOrDefault(emptyList())
-        val today = LocalDate.now().toString()
-        // Manipuri first, as Bani ordered; Hindi/English fill
-        // defaults after, and only while the personal shelves
-        // are thin — a grown feed never pays for searches whose
-        // shelves would drop. Each seed's backup widens the
-        // wording under the same last-month window when thin.
-        var defaults = videoSearch(VideoFeed.defaultQuery(today))
-        if (VideoFeed.isThin(defaults)) {
-            defaults = defaults + videoSearch(VideoFeed.backupQuery(today))
-        }
-        var hindiDefaults = emptyList<Song>()
-        var englishDefaults = emptyList<Song>()
-        if (VideoFeed.fillDefaultsStand(mostSearched, recent)) {
-            hindiDefaults = videoSearch(VideoFeed.hindiQuery(today))
-            if (VideoFeed.isThin(hindiDefaults)) {
-                hindiDefaults = hindiDefaults + videoSearch(VideoFeed.hindiBackupQuery(today))
-            }
-            englishDefaults = videoSearch(VideoFeed.englishQuery(today))
-            if (VideoFeed.isThin(englishDefaults)) {
-                englishDefaults = englishDefaults + videoSearch(VideoFeed.englishBackupQuery(today))
-            }
-        }
+        val channels = VideoChannelList.current(getApplication<Application>())
+        val fill = VideoFeed.fillDefaultsStand(mostSearched, recent)
         // Signed-in only; signed out the row is hidden, not empty.
         // Asked only while the identity that started this fetch is
         // still the one asking — after a switch the session belongs
         // to someone else, and their subscriptions are not this
         // fetch's to publish.
-        val subscriptions = if (identity != null && _signedIn.value &&
+        val wantSubscriptions = identity != null && _signedIn.value &&
             videoIdentity.accepts(generation, identity, videoIdentityKey())
-        ) {
-            YtMusicRepository.subscriptionUploads().getOrDefault(emptyList())
-        } else {
-            emptyList()
+        val fetched = coroutineScope {
+            val manipuri = async {
+                YtMusicRepository.channelUploads(channels.manipuri.map { it.channelId })
+                    .getOrDefault(emptyList())
+            }
+            val extras = async {
+                VideoYouTubeSearch.search(VideoFeed.MANIPURI_EXTRAS_QUERY)
+                    .getOrDefault(emptyList())
+            }
+            val hindi = async {
+                if (!fill) emptyList()
+                else YtMusicRepository.channelUploads(channels.hindi.map { it.channelId })
+                    .getOrDefault(emptyList())
+            }
+            val english = async {
+                if (!fill) emptyList()
+                else YtMusicRepository.channelUploads(channels.english.map { it.channelId })
+                    .getOrDefault(emptyList())
+            }
+            val subscriptions = async {
+                if (!wantSubscriptions) emptyList()
+                else YtMusicRepository.subscriptionUploads().getOrDefault(emptyList())
+            }
+            VideoFetch(
+                manipuri.await(), extras.await(), hindi.await(),
+                english.await(), subscriptions.await(),
+            )
         }
+        val manipuri = fetched.manipuri
+        val extras = fetched.extras
+        val hindi = fetched.hindi
+        val english = fetched.english
+        val subscriptions = fetched.subscriptions
         val shelves = VideoFeed.assemble(
             mostSearched = mostSearched,
             recent = recent,
-            defaults = defaults,
+            manipuriChannels = manipuri,
             mostSearchedTitle = text(R.string.video_shelf_most_searched),
             recentTitle = text(R.string.shelf_listen_again),
             defaultTitle = text(R.string.video_shelf_new_manipuri),
             subscriptions = subscriptions,
             subscriptionsTitle = text(R.string.video_shelf_subscriptions),
-            hindiDefaults = hindiDefaults,
+            manipuriExtras = extras,
+            hindiChannels = hindi,
             hindiTitle = text(R.string.video_shelf_new_hindi),
-            englishDefaults = englishDefaults,
+            englishChannels = english,
             englishTitle = text(R.string.video_shelf_new_english),
         )
         // A switch or sign-out while this was in flight has already
@@ -4485,6 +4500,15 @@ internal fun listenerCacheKeysOf(keys: Collection<String>, accountId: String): L
  * in flight, including a signed-out fetch's — null is the signed-out
  * identity, not "nobody", so it is guarded like any other.
  */
+/** One Video feed fetch's answers, gathered in parallel. */
+private data class VideoFetch(
+    val manipuri: List<List<Song>>,
+    val extras: List<Song>,
+    val hindi: List<List<Song>>,
+    val english: List<List<Song>>,
+    val subscriptions: List<List<Song>>,
+)
+
 internal class VideoFeedIdentityGuard {
     private var generation = 0
     private var identity: String? = null

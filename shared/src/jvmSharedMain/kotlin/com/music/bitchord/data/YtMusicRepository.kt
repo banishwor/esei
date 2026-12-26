@@ -35,6 +35,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import java.util.Locale
@@ -1241,19 +1243,59 @@ object YtMusicRepository {
             .filter { it.startsWith("UC") }
             .distinct()
             .take(MAX_SUBSCRIPTION_CHANNELS)
-        coroutineScope {
-            channels.map { channelId ->
-                async {
-                    runCatching {
-                        browseSongs("VLUU" + channelId.drop(2)).getOrNull()?.songs.orEmpty()
-                    }.getOrDefault(emptyList())
-                }
-            }.awaitAll()
-        }.filter { it.isNotEmpty() }
+        channelUploads(channels).getOrDefault(emptyList()).filter { it.isNotEmpty() }
     }
 
     /** Channels the subscriptions shelf reads; bounds the fan-out. */
     const val MAX_SUBSCRIPTION_CHANNELS = 15
+
+    /**
+     * Each named channel's newest uploads, one list per channel
+     * in the order asked — the Video tab's channel-seeded
+     * default shelves source, and the fetch half of
+     * [subscriptionUploads]. A channel's uploads playlist
+     * (`UU…`, the channel id with its prefix swapped) answers
+     * newest first; rows carry their stated duration and video
+     * kind from the playlist parser, which the shelf assembly
+     * filters on (missing duration drops there). Ids are
+     * validated to the `UC…` shape, deduped and capped, so a
+     * bad seed list cannot fan out; a channel that fails or
+     * has no uploads contributes an empty list in its place
+     * rather than failing the shelf or shifting the order.
+     * Guest-capable: the browse asks as guest when signed out,
+     * which the default shelves rely on for fresh installs.
+     * Concurrency is bounded across every caller by
+     * [channelUploadsGate], so three seed shelves plus
+     * subscriptions never ask ~65 pages at once.
+     */
+    suspend fun channelUploads(channelIds: List<String>): Result<List<List<Song>>> =
+        call("channels:uploads") {
+            val channels = channelIds
+                .filter { CHANNEL_ID.matches(it) }
+                .distinct()
+                .take(MAX_CHANNEL_UPLOADS)
+            coroutineScope {
+                channels.map { channelId ->
+                    async {
+                        channelUploadsGate.withPermit {
+                            runCatching {
+                                browseSongs("VLUU" + channelId.drop(2))
+                                    .getOrNull()?.songs.orEmpty()
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+
+    /** Channels one [channelUploads] ask reads; bounds the fan-out. */
+    const val MAX_CHANNEL_UPLOADS = 40
+
+    /** Uploads pages in flight at once, across every shelf. */
+    private val channelUploadsGate = Semaphore(6)
+
+    /** A YouTube channel id, exactly: `UC` plus 22 id characters. */
+    private val CHANNEL_ID = Regex("UC[A-Za-z0-9_-]{22}")
 
     /** Creates a playlist, optionally seeded with [videoIds]; returns its id. */
     suspend fun createPlaylist(
