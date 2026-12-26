@@ -162,13 +162,20 @@ object VideoFeed {
      * the fill-only rule reads, asked before fetching so a grown
      * feed never pays for Hindi/English searches it will drop.
      */
-    fun personalCount(mostSearched: List<SearchHistoryEntity>, recent: List<Song>): Int =
-        confirmedVideos(
+    fun personalCount(mostSearched: List<SearchHistoryEntity>, recent: List<Song>): Int {
+        // Count cards that can actually stand: the same upload in
+        // both personal shelves dedupes to one card in [assemble],
+        // so counting it twice would drop the Hindi/English fill
+        // while the personal shelves are still thin.
+        val searched = confirmedVideos(
             mostSearched
                 .filter { it.entityType == EntityType.TRACK && !it.id.startsWith("q:") }
                 .mapNotNull { it.toSong() },
-        ).take(MOST_SEARCHED_LIMIT).size +
-            confirmedVideos(recent).take(RECENT_LIMIT).size
+        ).distinctBy { it.videoId }.take(MOST_SEARCHED_LIMIT)
+        val played = confirmedVideos(recent)
+            .distinctBy { it.videoId }.take(RECENT_LIMIT)
+        return (searched + played).distinctBy { it.videoId }.size
+    }
 
     /** Whether the Hindi/English fill defaults stand for this feed. */
     fun fillDefaultsStand(mostSearched: List<SearchHistoryEntity>, recent: List<Song>): Boolean =
@@ -236,20 +243,25 @@ object VideoFeed {
     ): List<Song> {
         val perChannel = channels.map { filter(it).distinctBy { song -> song.videoId } }
         val out = mutableListOf<Song>()
+        val standing = mutableSetOf<String>()
         var rank = 0
         while (out.size < limit) {
             var added = false
             for (uploads in perChannel) {
-                uploads.getOrNull(rank)?.let {
-                    out += it
-                    added = true
-                    if (out.size >= limit) break
-                }
+                val song = uploads.getOrNull(rank) ?: continue
+                // The same upload on two channels keeps its first
+                // copy and must not spend a second slot: dedupe
+                // before the cap, so later ranks backfill the
+                // shelf to its limit instead of shrinking it.
+                if (!standing.add(song.videoId)) continue
+                out += song
+                added = true
+                if (out.size >= limit) break
             }
-            if (!added) break
+            if (!added && perChannel.all { rank >= it.size }) break
             rank++
         }
-        return out.distinctBy { it.videoId }
+        return out
     }
 
 
@@ -453,7 +465,8 @@ object VideoFeed {
         channelName(artist).lowercase()
 
     private fun shelf(title: String, songs: List<Song>, limit: Int): HomeShelf? {
-        val items = songs.filter(::isPlayableHere).take(limit).map { song ->
+        val items = songs.filter(::isPlayableHere).distinctBy { it.videoId }
+            .take(limit).map { song ->
             ShelfItem(
                 title = song.title,
                 // Channel on its own line, stats beside it in their

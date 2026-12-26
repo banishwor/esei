@@ -460,6 +460,30 @@ class VideoFeedTest {
     }
 
     @Test
+    fun duplicatesDoNotSpendShelfSlotsOrInflatePersonalCount() {
+        // Same upload on two channels: first copy stands, later
+        // ranks backfill to the cap instead of the shelf shrinking.
+        val seeded = VideoFeed.channelSeededSongs(
+            listOf(
+                listOf(song("a1"), song("a2")),
+                listOf(song("a1"), song("b2")),
+                listOf(song("c1")),
+            ),
+            limit = 3,
+        )
+        assertEquals(listOf("a1", "c1", "a2"), seeded.map { it.videoId })
+        // Same upload searched and played is one personal card,
+        // not two: fill defaults stand while personal is thin.
+        val searched = (1..6).map { entity("p$it") }
+        val played = (1..5).map { song("p$it") }
+        assertEquals(6, VideoFeed.personalCount(searched, played))
+        assertTrue(VideoFeed.fillDefaultsStand(searched, played))
+        // Repeats inside one shelf backfill from later rows.
+        val shelves = assemble(recent = listOf(song("r1"), song("r1"), song("r2")))
+        assertEquals(listOf("r1", "r2"), shelves.single().items.map { it.videoId })
+    }
+
+    @Test
     fun channelSeededSongsCapAtTwenty() {
         val channels = (1..3).map { c -> (1..10).map { song("c$c-$it") } }
         val songs = VideoFeed.channelSeededSongs(channels)
