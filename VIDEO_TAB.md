@@ -59,7 +59,19 @@ time of writing).
    are channel-only, no search. Implement first, list told,
    add/remove later — the told list (65 channels, every id
    verified before landing; H360 PICTURES from Bani's supplied
-   link):
+   link). The list is also GitHub-hosted so it can change
+   without an app update: `channels.json` at the repo root,
+   exactly three shelf keys (`manipuri`, `hindi`, `english`),
+   each a list of `{"name": …, "id": "UC…"}` entries — to
+   add/remove a channel, edit that file on main (verify the
+   id against the channel first; never guess one). The app
+   fetches it raw at most daily, caches the last good list
+   on device, and never blocks feed loading on it; the same
+   65 compiled into `VideoFeed` are the bundled fallback for
+   first launch/offline. Remote overrides only after strict
+   validation (known shelf keys only, `UC…` id shape, name
+   and size/count caps, no duplicate ids); a bad file is
+   ignored whole and the previous list stands:
 
    Manipuri (20):
    - MAMI TAIBANG — `UCVzMjM4S_VyeUm2XqVvhGpQ`
@@ -151,6 +163,10 @@ time of writing).
 Core:
 - `app/src/main/java/com/music/bitchord/data/VideoFeed.kt` — shelf
   assembly rules (order, caps, seeds, dedupe). Pure and unit-tested.
+- `app/src/main/java/com/music/bitchord/data/VideoChannelList.kt` —
+  remote `channels.json` list + bundled fallback + daily cache
+  (rule 6); one hook in `MainViewModel.fetchVideo`. The repo-root
+  `channels.json` itself is the editable list.
 - `app/src/main/java/com/music/bitchord/data/VideoYouTubeSearch.kt` —
   plain youtube.com search for the Video tab (rule 8): videoRenderer
   parser and guards. The wire call is `Innertube.webSearch` (shared
@@ -167,6 +183,7 @@ Core:
 Tests:
 - `app/src/test/java/com/music/bitchord/VideoFeedTest.kt`
 - `app/src/test/java/com/music/bitchord/VideoYouTubeSearchTest.kt`
+- `app/src/test/java/com/music/bitchord/VideoChannelListTest.kt`
 - `app/src/test/java/com/music/bitchord/VideoShelfDedupeTest.kt`
 - `app/src/test/java/com/music/bitchord/download/AutoSaveOriginTest.kt`
 - `app/src/test/java/com/music/bitchord/download/AutoSaveSessionTest.kt`
@@ -188,8 +205,11 @@ Removing the tab cleanly means reverting the Video-related parts of:
 - `MainActivity.kt` — bottom-bar tab list (Video replaces Radio),
   watch/PiP presentation routing, mini-player behaviour.
 - `ui/MainViewModel.kt` — feed loading, shelf state, search-count
-  recording, watch queue, and the one `searchVideos` hook into
-  `VideoYouTubeSearch` (rule 8).
+  recording, watch queue, the one `searchVideos` hook into
+  `VideoYouTubeSearch` (rule 8), and the one `fetchVideo` hook
+  into `VideoChannelList` + `YtMusicRepository.channelUploads`
+  (rule 6; `channelUploads` itself is the shared uploads-playlist
+  fetch, also used by the subscriptions shelf).
 - `shared/.../data/innertube/Innertube.kt` — `webSearch`, the
   anonymous plain-youtube.com WEB search call beside `webNext`;
   removing the tab removes `webSearch` only, `webNext` stays.

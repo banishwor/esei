@@ -136,20 +136,6 @@ object VideoFeed {
     /** Cards on the subscriptions shelf. */
     const val SUBSCRIPTIONS_LIMIT = 20
 
-    /** Fewer playable defaults than this and the backup query is asked too. */
-    const val THIN_DEFAULT = 5
-
-    // Interim seed queries, deleted at channel-fetch integration:
-    // until the uploads fetch lands, MainViewModel still answers
-    // the defaults from these searches (wrapped as a single list)
-    // so this assembly slice changes no shipped behaviour alone.
-    // The channel lists above are the replacement source.
-    const val DEFAULT_QUERY = "Manipur Song"
-    const val BACKUP_QUERY = "Manipuri song"
-    const val HINDI_QUERY = "New Hindi Song"
-    const val HINDI_BACKUP_QUERY = "Hindi Song"
-    const val ENGLISH_QUERY = "New English Song"
-    const val ENGLISH_BACKUP_QUERY = "English Song"
 
     /**
      * Bani's cap for the default shelves: songs only, ten
@@ -170,23 +156,6 @@ object VideoFeed {
      */
     const val RECENT_FETCH = 20
 
-    /**
-     * The default query with YouTube's upload-date operator for the last
-     * month. YouTube Music's search params carry no date filter of their
-     * own (the Videos params encode type only), so the date rides in the
-     * query text, as it does on youtube.com. [today] is ISO `yyyy-MM-dd`,
-     * passed in so this stays pure and testable.
-     */
-    fun defaultQuery(today: String): String = lastMonthQuery(DEFAULT_QUERY, today)
-
-    /** The backup seed under the same last-month window; see [BACKUP_QUERY]. */
-    fun backupQuery(today: String): String = lastMonthQuery(BACKUP_QUERY, today)
-
-    /** Fill-default seeds under the same last-month window. */
-    fun hindiQuery(today: String): String = lastMonthQuery(HINDI_QUERY, today)
-    fun hindiBackupQuery(today: String): String = lastMonthQuery(HINDI_BACKUP_QUERY, today)
-    fun englishQuery(today: String): String = lastMonthQuery(ENGLISH_QUERY, today)
-    fun englishBackupQuery(today: String): String = lastMonthQuery(ENGLISH_BACKUP_QUERY, today)
 
     /**
      * How many personal cards [assemble] would stand: the count
@@ -283,25 +252,7 @@ object VideoFeed {
         return out.distinctBy { it.videoId }
     }
 
-    private fun lastMonthQuery(seed: String, today: String): String {
-        val (year, month, day) = today.split("-").map { it.toInt() }
-        // One calendar month back, clamped by construction: the operator
-        // only needs the month boundary, not an exact day count.
-        val fromYear = if (month == 1) year - 1 else year
-        val fromMonth = if (month == 1) 12 else month - 1
-        val fromDay = minOf(day, 28)
-        return "$seed after:%04d-%02d-%02d".format(fromYear, fromMonth, fromDay)
-    }
 
-    /**
-     * Whether [songs] are too few to stand as the default shelf
-     * alone. Counted after the ten-minute cap and by distinct
-     * upload, so a page of long compilations — or five copies of
-     * one song — still asks the backup query instead of standing
-     * as a shelf that then filters down to almost nothing.
-     */
-    fun isThin(songs: List<Song>): Boolean =
-        defaultVideos(songs).distinctBy { it.videoId }.size < THIN_DEFAULT
 
     /**
      * The feed, in order. Any source may be empty — a fresh install has

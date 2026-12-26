@@ -198,24 +198,6 @@ class VideoFeedTest {
         assertTrue(assemble().isEmpty())
     }
 
-    @Test
-    fun thinDefaultAsksForTheBackup() {
-        assertTrue(VideoFeed.isThin((1..4).map { song("v$it") }))
-        assertTrue(!VideoFeed.isThin((1..5).map { song("v$it") }))
-        // Shorts don't count toward standing alone.
-        assertTrue(VideoFeed.isThin((1..9).map { song("s$it", duration = "0:30") }))
-        // Neither do uploads over the ten-minute cap, rows with no
-        // stated length, or repeats of one song: the backup query
-        // is asked rather than the shelf filtering down to nothing.
-        assertTrue(VideoFeed.isThin((1..9).map { song("l$it", duration = "45:00") }))
-        assertTrue(VideoFeed.isThin((1..9).map { song("u$it", duration = null) }))
-        assertTrue(VideoFeed.isThin((1..9).map { song("same") }))
-        assertTrue(
-            !VideoFeed.isThin(
-                (1..5).map { song("v$it") } + (1..9).map { song("l$it", duration = "45:00") },
-            ),
-        )
-    }
 
     @Test
     fun watchQueueIsFeedOrderFromTheTappedCard() {
@@ -370,20 +352,7 @@ class VideoFeedTest {
         assertTrue(results.all { it.isVideoTabOrigin })
     }
 
-    @Test
-    fun defaultQueryIsLastMonth() {
-        assertEquals("Manipur Song after:2026-11-24", VideoFeed.defaultQuery("2026-12-24"))
-        assertEquals("Manipur Song after:2025-12-28", VideoFeed.defaultQuery("2026-01-31"))
-    }
 
-    @Test
-    fun backupQueryKeepsTheLastMonthWindow() {
-        // The backup widens the wording only: same after: boundary as
-        // the seed, so a thin month stays a short shelf instead of
-        // refilling with all-time uploads.
-        assertEquals("Manipuri song after:2026-11-24", VideoFeed.backupQuery("2026-12-24"))
-        assertEquals("Manipuri song after:2025-12-28", VideoFeed.backupQuery("2026-01-31"))
-    }
 
     @Test
     fun fillDefaultsStandOnlyWhilePersonalIsThin() {
@@ -425,13 +394,6 @@ class VideoFeedTest {
         assertTrue(!VideoFeed.fillDefaultsStand(grown, emptyList()))
     }
 
-    @Test
-    fun hindiEnglishSeedsKeepLastMonthWindow() {
-        assertEquals("New Hindi Song after:2026-11-24", VideoFeed.hindiQuery("2026-12-24"))
-        assertEquals("Hindi Song after:2026-11-24", VideoFeed.hindiBackupQuery("2026-12-24"))
-        assertEquals("New English Song after:2026-11-24", VideoFeed.englishQuery("2026-12-24"))
-        assertEquals("English Song after:2026-11-24", VideoFeed.englishBackupQuery("2026-12-24"))
-    }
 
     @Test
     fun subscriptionSongsRoundRobinNewestFirstNoCap() {
