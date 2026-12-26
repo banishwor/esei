@@ -75,4 +75,16 @@ object VideoGuide {
             VideoGuideState.DONE -> false
         }
     }
+
+    /**
+     * Whether the walkthrough has been left without answering it:
+     * Back from the Appearance page (to the Settings list, or out
+     * of Settings altogether), any other page taking its place, or
+     * a restart that restores the walkthrough flag without the
+     * page. Leaving is a deliberate skip — the caller persists
+     * [VideoGuideState.DONE] so a later Settings visit neither
+     * spotlights the row nor jumps to the tab on a manual toggle.
+     */
+    fun walkthroughLeft(walkthrough: Boolean, onAppearancePage: Boolean): Boolean =
+        walkthrough && !onAppearancePage
 }

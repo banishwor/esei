@@ -105,4 +105,21 @@ class VideoGuideTest {
             ),
         )
     }
+
+    @Test
+    fun leavingWalkthroughIsSkip() {
+        // On the Appearance page the walkthrough is still live:
+        // the spotlight stands until the switch or Skip answers.
+        assertFalse(VideoGuide.walkthroughLeft(walkthrough = true, onAppearancePage = true))
+        // Back to the Settings list, Back out of Settings, another
+        // page taking its place, or a restart restoring the flag
+        // without the page — all reach the caller as "not on the
+        // Appearance page" and count as a deliberate skip, so DONE
+        // is persisted and a later manual toggle cannot jump.
+        assertTrue(VideoGuide.walkthroughLeft(walkthrough = true, onAppearancePage = false))
+        // No walkthrough, nothing to leave — ordinary Settings
+        // visits and manual toggles are untouched.
+        assertFalse(VideoGuide.walkthroughLeft(walkthrough = false, onAppearancePage = true))
+        assertFalse(VideoGuide.walkthroughLeft(walkthrough = false, onAppearancePage = false))
+    }
 }
