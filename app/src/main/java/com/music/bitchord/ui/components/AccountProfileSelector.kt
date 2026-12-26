@@ -64,9 +64,12 @@ fun AccountProfileSelector(
     onRemoveAccount: (GoogleAccountSession) -> Unit,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
+    /** Guide focus: only the Settings row is live, rest greyed. */
+    guideFocusSettings: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var managing by remember { mutableStateOf(false) }
+    var settingsRowBounds by remember { mutableStateOf<Rect?>(null) }
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val shape = MaterialTheme.shapes.extraLarge
     val surface = MaterialTheme.colorScheme.surface
@@ -86,6 +89,7 @@ fun AccountProfileSelector(
             fallbackTint = material.fallbackTint,
         )
     }
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = .48f))
             .clickable(onClick = onDismiss),
@@ -140,9 +144,24 @@ fun AccountProfileSelector(
                 }
                 item { SelectorAction(SfIcons.Add, stringResource(R.string.add_account), onClick = onAddAccount) }
                 item { SelectorAction(SfIcons.Close, stringResource(R.string.manage_accounts)) { managing = !managing } }
-                item { SelectorAction(SfIcons.Settings, stringResource(R.string.settings), onClick = onOpenSettings) }
+                item {
+                    Box(Modifier.onGloballyPositioned {
+                        val pos = it.positionInWindow()
+                        settingsRowBounds = Rect(pos.x, pos.y, pos.x + it.size.width, pos.y + it.size.height)
+                    }) {
+                        SelectorAction(SfIcons.Settings, stringResource(R.string.settings), onClick = onOpenSettings)
+                    }
+                }
             }
         }
+    }
+    if (guideFocusSettings) {
+        VideoGuideFocusOverlay(
+            target = settingsRowBounds,
+            caption = stringResource(R.string.video_guide_step_settings),
+            onTargetTap = onOpenSettings,
+        )
+    }
     }
 }
 

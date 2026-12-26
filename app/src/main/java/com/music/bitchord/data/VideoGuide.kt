@@ -21,6 +21,15 @@ enum class VideoGuideState {
     DONE,
 }
 
+/** Steps of the focus walkthrough after "Show me". */
+enum class VideoGuideStep {
+    HOME_PROFILE,
+    ACCOUNT_SETTINGS,
+    SETTINGS_APPEARANCE,
+    SETTINGS_VIDEO,
+    COMPLETE,
+}
+
 object VideoGuide {
 
     /** Fresh installs: about three songs finished… */
@@ -75,6 +84,40 @@ object VideoGuide {
             VideoGuideState.DONE -> false
         }
     }
+
+    // ---- Focus walkthrough (Bani final design, 26 Dec 2026) ----
+    // Show me starts on Home, not in Settings: spotlight the
+    // profile icon, then the Settings row (account sheet when
+    // signed in; signed out the profile tap lands in Settings
+    // directly), then Appearance, then the Video tab switch.
+    // Everything else is greyed/disabled, a hand tap animates on
+    // the one live target, and there is no Back or Skip once
+    // inside — Skip lives only on the prompt before Show me.
+    // One toggle of the real switch completes it, including a
+    // replay that started already-on (any one toggle counts,
+    // final state is the user's); then the grey lifts and the
+    // switch is free immediately.
+
+    /** The step after the Home profile tap. */
+    fun afterProfileTap(signedIn: Boolean): VideoGuideStep =
+        if (signedIn) VideoGuideStep.ACCOUNT_SETTINGS else VideoGuideStep.SETTINGS_APPEARANCE
+
+    /** The step after a target tap, or the same step if that
+     *  target is not the live one (taps elsewhere do nothing). */
+    fun afterTargetTap(step: VideoGuideStep, signedIn: Boolean): VideoGuideStep = when (step) {
+        VideoGuideStep.HOME_PROFILE -> afterProfileTap(signedIn)
+        VideoGuideStep.ACCOUNT_SETTINGS -> VideoGuideStep.SETTINGS_APPEARANCE
+        VideoGuideStep.SETTINGS_APPEARANCE -> VideoGuideStep.SETTINGS_VIDEO
+        VideoGuideStep.SETTINGS_VIDEO -> step // only the toggle completes
+        VideoGuideStep.COMPLETE -> step
+    }
+
+    /** One toggle on the Video step completes, either direction. */
+    fun afterToggle(step: VideoGuideStep): VideoGuideStep =
+        if (step == VideoGuideStep.SETTINGS_VIDEO) VideoGuideStep.COMPLETE else step
+
+    /** Back inside the walkthrough neither completes nor skips. */
+    fun afterBack(step: VideoGuideStep): VideoGuideStep = step
 
     /**
      * Whether the walkthrough has been left without answering it:

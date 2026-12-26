@@ -1,0 +1,166 @@
+package com.music.bitchord.ui.components
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+/**
+ * Focus mode for the Video guide walkthrough (Bani, 26 Dec 2026):
+ * the whole screen greys out except [target] (window coordinates),
+ * a hand tap animates on it, and every touch is swallowed except a
+ * tap on the target itself, which fires [onTargetTap]. No Skip, no
+ * Back affordance — the caller also swallows Back while this is up.
+ * TalkBack gets the caption plus a click action for the target.
+ */
+@Composable
+fun VideoGuideFocusOverlay(
+    target: Rect?,
+    caption: String,
+    onTargetTap: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    var origin = Offset.Zero
+    val transition = rememberInfiniteTransition(label = "guideHand")
+    val pulse by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+        label = "guideHandPulse",
+    )
+    val primary = MaterialTheme.colorScheme.primary
+    Box(
+        modifier
+            .fillMaxSize()
+            .onGloballyPositioned { origin = it.positionInWindow() }
+            .semantics {
+                contentDescription = caption
+                onClick(label = caption) { onTargetTap(); true }
+            }
+            .pointerInput(target, origin) {
+                detectTapGestures { tap ->
+                    val local = target?.translate(-origin)
+                    if (local != null && local.inflate(12f).contains(tap)) onTargetTap()
+                    // Everywhere else: swallowed. Focus means focus.
+                }
+            },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val local = target?.translate(-origin)
+            val path = Path().apply {
+                fillType = PathFillType.EvenOdd
+                addRect(Rect(Offset.Zero, size))
+                if (local != null) {
+                    addRoundRect(
+                        RoundRect(
+                            rect = local.inflate(6f),
+                            cornerRadius = CornerRadius(18f, 18f),
+                        ),
+                    )
+                }
+            }
+            drawPath(path, Color.Black.copy(alpha = 0.62f))
+            if (local != null) {
+                drawRoundRect(
+                    color = primary,
+                    topLeft = local.inflate(6f).topLeft,
+                    size = local.inflate(6f).size,
+                    cornerRadius = CornerRadius(18f, 18f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f),
+                )
+            }
+        }
+        if (target != null) {
+            val local = target.translate(-origin)
+            // Hand tap on the target's lower-right, pulsing in.
+            val handSize = 40.dp
+            Icon(
+                Icons.Rounded.TouchApp,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            (local.right - with(density) { handSize.toPx() } * 0.55f).roundToInt(),
+                            (local.bottom - with(density) { handSize.toPx() } * 0.35f +
+                                pulse * 10f).roundToInt(),
+                        )
+                    }
+                    .size(handSize)
+                    .graphicsLayer {
+                        scaleX = 1f - pulse * 0.18f
+                        scaleY = 1f - pulse * 0.18f
+                        shadowElevation = 8f
+                    },
+            )
+            // Caption clear of the target: below it when it sits in
+            // the top half, above it otherwise.
+            val captionBelow = local.center.y < 900f
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .offset {
+                        val y = if (captionBelow) local.bottom + 56f else local.top - 190f
+                        IntOffset(0, y.roundToInt().coerceAtLeast(0))
+                    }
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 420.dp)
+                    .border(
+                        1.dp,
+                        primary.copy(alpha = 0.5f),
+                        RoundedCornerShape(16.dp),
+                    ),
+            ) {
+                Text(
+                    caption,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+        }
+    }
+}

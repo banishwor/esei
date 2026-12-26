@@ -97,6 +97,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import com.music.bitchord.ui.components.IosSwitch
+import com.music.bitchord.ui.components.VideoGuideFocusOverlay
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -248,7 +251,11 @@ fun SettingsScreen(
      * ends the guide.
      */
     highlightVideoTab: Boolean = false,
-    onSkipVideoGuide: () -> Unit = {},
+    /** Focus step on the main page: only Appearance is live. */
+    guideFocusAppearance: Boolean = false,
+    onGuideAppearanceTap: () -> Unit = {},
+    /** Focus overlay tap on the Video row = toggle the switch. */
+    onGuideVideoToggle: () -> Unit = {},
     /** Re-arm the Video guide and go Home, where it is offered. */
     onReplayVideoGuide: () -> Unit = {},
 ) {
@@ -488,6 +495,8 @@ fun SettingsScreen(
     // Guide spotlight: where the Video tab row landed on screen,
     // so the page can scroll it into view once.
     var videoTabRowTop by remember { mutableStateOf<Float?>(null) }
+    var videoTabRowBounds by remember { mutableStateOf<Rect?>(null) }
+    var appearanceRowBounds by remember { mutableStateOf<Rect?>(null) }
     var videoTabScrolled by remember { mutableStateOf(false) }
     LaunchedEffect(highlightVideoTab, videoTabRowTop) {
         val top = videoTabRowTop
@@ -495,6 +504,15 @@ fun SettingsScreen(
             videoTabScrolled = true
             // Leave the row clear of the frosted top bar.
             val target = (scrollState.value + top - 220f).toInt().coerceAtLeast(0)
+            scrollState.animateScrollTo(target)
+        }
+    }
+    var appearanceScrolled by remember { mutableStateOf(false) }
+    LaunchedEffect(guideFocusAppearance, appearanceRowBounds) {
+        val bounds = appearanceRowBounds
+        if (guideFocusAppearance && bounds != null && !appearanceScrolled) {
+            appearanceScrolled = true
+            val target = (scrollState.value + bounds.top - 220f).toInt().coerceAtLeast(0)
             scrollState.animateScrollTo(target)
         }
     }
@@ -668,7 +686,7 @@ fun SettingsScreen(
             // The categories, each a page of its own — until there is a query,
             // when their rows answer here instead (below).
             if (!searching) {
-                SettingsCategoryList(onOpen = onOpenSection)
+                SettingsCategoryList(onOpen = onOpenSection, onAppearanceBounds = { appearanceRowBounds = it })
                 if (watchAvailable) {
                     SettingsGroup {
                         WearOsSettingsRow(onClick = onWearOs)
@@ -1518,49 +1536,18 @@ fun SettingsScreen(
                     modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
                 )
             }
-            if (highlightVideoTab) {
-                // Guide walkthrough banner: what to do, and Skip —
-                // skipping here is final, the guide never nags again.
-                // A replay with the tab already on says so and ends
-                // with Done (same completion, no jump); toggling
-                // off swaps back to the turn-it-on hint, and
-                // turning it on again completes the walkthrough.
-                Column(
-                    modifier = Modifier.padding(
-                        start = GROUP_INSET + 4.dp,
-                        end = GROUP_INSET + 4.dp,
-                        top = 18.dp,
-                    ),
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (videoTabEnabled) {
-                                R.string.video_guide_settings_hint_already_on
-                            } else {
-                                R.string.video_guide_settings_hint
-                            },
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    TextButton(onClick = onSkipVideoGuide) {
-                        Text(
-                            stringResource(
-                                if (videoTabEnabled) {
-                                    R.string.done
-                                } else {
-                                    R.string.video_guide_skip
-                                },
-                            ),
-                        )
-                    }
-                }
-            }
             val videoTabTitle = stringResource(R.string.video_tab)
             row(videoTabTitle, "video", "tab", "radio", "classic") {
                 Box(
                     modifier = Modifier
-                        .onGloballyPositioned { videoTabRowTop = it.positionInWindow().y }
+                        .onGloballyPositioned {
+                            videoTabRowTop = it.positionInWindow().y
+                            val pos = it.positionInWindow()
+                            videoTabRowBounds = Rect(
+                                pos.x, pos.y,
+                                pos.x + it.size.width, pos.y + it.size.height,
+                            )
+                        }
                         .then(
                             if (highlightVideoTab) {
                                 Modifier
@@ -2544,6 +2531,29 @@ fun SettingsScreen(
                 .padding(top = 24.dp, bottom = 8.dp),
         )
         }
+    }
+
+    // Focus walkthrough: everything greyed/disabled except the
+    // one live row, hand tap on it, no Skip/Back inside.
+    if (guideFocusAppearance && section == null) {
+        VideoGuideFocusOverlay(
+            target = appearanceRowBounds,
+            caption = stringResource(R.string.video_guide_step_appearance),
+            onTargetTap = onGuideAppearanceTap,
+        )
+    }
+    if (highlightVideoTab && section == SettingsCategory.APPEARANCE) {
+        VideoGuideFocusOverlay(
+            target = videoTabRowBounds,
+            caption = stringResource(
+                if (videoTabEnabled) {
+                    R.string.video_guide_settings_hint_already_on
+                } else {
+                    R.string.video_guide_settings_hint
+                },
+            ),
+            onTargetTap = onGuideVideoToggle,
+        )
     }
 
     if (showDeveloperCard) {
@@ -3701,15 +3711,29 @@ enum class SettingsChoiceKind(@param:StringRes val title: Int) {
 
 /** The main page's list of categories: a glyph and a name each, and a chevron into it. */
 @Composable
-private fun SettingsCategoryList(onOpen: (SettingsCategory) -> Unit) {
+private fun SettingsCategoryList(
+    onOpen: (SettingsCategory) -> Unit,
+    onAppearanceBounds: (Rect) -> Unit = {},
+) {
     SettingsGroup {
         SettingsCategory.entries.forEachIndexed { index, category ->
             if (index > 0) RowDivider()
-            SettingsRow(
-                icon = category.icon,
-                title = stringResource(category.title),
-                onClick = { onOpen(category) },
-            )
+            Box(
+                Modifier.onGloballyPositioned {
+                    if (category == SettingsCategory.APPEARANCE) {
+                        val pos = it.positionInWindow()
+                        onAppearanceBounds(
+                            Rect(pos.x, pos.y, pos.x + it.size.width, pos.y + it.size.height),
+                        )
+                    }
+                },
+            ) {
+                SettingsRow(
+                    icon = category.icon,
+                    title = stringResource(category.title),
+                    onClick = { onOpen(category) },
+                )
+            }
         }
     }
 }

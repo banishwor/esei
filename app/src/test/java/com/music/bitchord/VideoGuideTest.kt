@@ -2,6 +2,7 @@ package com.music.bitchord
 
 import com.music.bitchord.data.VideoGuide
 import com.music.bitchord.data.VideoGuideState
+import com.music.bitchord.data.VideoGuideStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -165,6 +166,44 @@ class VideoGuideTest {
             VideoGuide.startedEnabledAfter(
                 walkthrough = false, tabEnabled = false, startedEnabled = true,
             ),
+        )
+    }
+
+    @Test
+    fun focusWalkthroughSignedInPath() {
+        var step = VideoGuideStep.HOME_PROFILE
+        step = VideoGuide.afterTargetTap(step, signedIn = true)
+        assertEquals(VideoGuideStep.ACCOUNT_SETTINGS, step)
+        step = VideoGuide.afterTargetTap(step, signedIn = true)
+        assertEquals(VideoGuideStep.SETTINGS_APPEARANCE, step)
+        step = VideoGuide.afterTargetTap(step, signedIn = true)
+        assertEquals(VideoGuideStep.SETTINGS_VIDEO, step)
+        // Tapping the row area alone does not complete: the
+        // compulsory toggle does, either direction.
+        assertEquals(step, VideoGuide.afterTargetTap(step, signedIn = true))
+        assertEquals(VideoGuideStep.COMPLETE, VideoGuide.afterToggle(step))
+    }
+
+    @Test
+    fun focusWalkthroughSignedOutPath() {
+        var step = VideoGuideStep.HOME_PROFILE
+        // Signed out, the profile tap lands in Settings directly.
+        step = VideoGuide.afterTargetTap(step, signedIn = false)
+        assertEquals(VideoGuideStep.SETTINGS_APPEARANCE, step)
+        step = VideoGuide.afterTargetTap(step, signedIn = false)
+        assertEquals(VideoGuideStep.SETTINGS_VIDEO, step)
+        assertEquals(VideoGuideStep.COMPLETE, VideoGuide.afterToggle(step))
+    }
+
+    @Test
+    fun focusWalkthroughBackNeverSkipsOrCompletes() {
+        for (step in VideoGuideStep.entries) {
+            assertEquals(step, VideoGuide.afterBack(step))
+        }
+        // A toggle before the Video step completes nothing.
+        assertEquals(
+            VideoGuideStep.HOME_PROFILE,
+            VideoGuide.afterToggle(VideoGuideStep.HOME_PROFILE),
         )
     }
 
