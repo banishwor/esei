@@ -296,8 +296,10 @@ object VideoYouTubeSearch {
             artistId = channel?.second,
             artists = channel?.let { listOf(ArtistRef(it.first, it.second)) }.orEmpty(),
             isVideo = true,
-            viewCountText = renderer.runsText("viewCountText")
-                ?: renderer.runsText("shortViewCountText"),
+            // Short form first ("1.2M views"), as YouTube cards
+            // state it; the long count is the fallback.
+            viewCountText = renderer.runsText("shortViewCountText")
+                ?: renderer.runsText("viewCountText"),
             publishedText = renderer.runsText("publishedTimeText"),
         )
     }

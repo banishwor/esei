@@ -53,7 +53,20 @@ class VideoYouTubeSearchTest {
 
     @Test
     fun videoRowsBecomeCards() {
-        val songs = parse(answer(row("abc123", title = "Leima ", length = "1:02:03")))
+        val songs = parse(
+            answer(
+                row(
+                    "abc123",
+                    title = "Leima ",
+                    length = "1:02:03",
+                    // As youtube.com states them: both counts ride
+                    // along, the short one is the card form.
+                    extra = ""","viewCountText":{"simpleText":"1,234,567 views"}""" +
+                        ""","shortViewCountText":{"simpleText":"1.2M views"}""" +
+                        ""","publishedTimeText":{"simpleText":"3 days ago"}""",
+                ),
+            ),
+        )
         assertEquals(1, songs.size)
         val song = songs.single()
         assertEquals("abc123", song.videoId)
