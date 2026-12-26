@@ -56,7 +56,11 @@ time of writing).
    carry no date in the model). Manipuri alone also takes up to 2
    extras from a plain-YouTube "Manipur Song" search under its
    channel cards, deduped against them (dedupe-next); Hindi/English
-   are channel-only, no search. Implement first, list told,
+   are channel-only, no search. Uploads are read from plain
+   youtube.com (guest WEB browse of each channel's `VLUU…` uploads
+   playlist), never YT Music: guest Music browse of that playlist
+   answers an empty shell, which left the channel-only shelves
+   missing signed-out (Bani's phone, 35c55862). Implement first, list told,
    add/remove later — the told list (65 channels, every id
    verified before landing; H360 PICTURES from Bani's supplied
    link). The list is also GitHub-hosted so it can change
@@ -207,12 +211,12 @@ Removing the tab cleanly means reverting the Video-related parts of:
 - `ui/MainViewModel.kt` — feed loading, shelf state, search-count
   recording, watch queue, the one `searchVideos` hook into
   `VideoYouTubeSearch` (rule 8), and the one `fetchVideo` hook
-  into `VideoChannelList` + `YtMusicRepository.channelUploads`
-  (rule 6; `channelUploads` itself is the shared uploads-playlist
-  fetch, also used by the subscriptions shelf).
-- `shared/.../data/innertube/Innertube.kt` — `webSearch`, the
-  anonymous plain-youtube.com WEB search call beside `webNext`;
-  removing the tab removes `webSearch` only, `webNext` stays.
+  into `VideoChannelList` + `VideoYouTubeSearch.channelUploads`
+  (rule 6; the subscriptions shelf alone still reads
+  `YtMusicRepository.channelUploads`, signed-in).
+- `shared/.../data/innertube/Innertube.kt` — `webSearch`/`webBrowse`,
+  the anonymous plain-youtube.com WEB calls beside `webNext`;
+  removing the tab removes those two only, `webNext` stays.
 - `playback/PlaybackService.kt` — watch-context latch, auto-save
   pause/resume hooks. **Careful:** AutoSave hooks and the stall
   watchdog also live here and must survive.

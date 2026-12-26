@@ -109,6 +109,58 @@ class VideoYouTubeSearchTest {
         assertEquals("First copy", songs.first().title)
     }
 
+    private fun lockup(
+        id: String,
+        title: String = "Upload $id",
+        duration: String? = "3:52",
+        contentType: String = "LOCKUP_CONTENT_TYPE_VIDEO",
+    ): String {
+        val badge = duration?.let {
+            ""","overlays":[{"thumbnailBottomOverlayViewModel":{"badges":[
+              {"thumbnailBadgeViewModel":{"text":"$it"}}]}}]"""
+        }.orEmpty()
+        return """
+            {"lockupViewModel":{
+              "contentId":"$id","contentType":"$contentType",
+              "contentImage":{"thumbnailViewModel":{
+                "image":{"sources":[
+                  {"url":"https://i.ytimg.com/vi/$id/hq.jpg","width":168,"height":94},
+                  {"url":"https://i.ytimg.com/vi/$id/max.jpg","width":336,"height":188}
+                ]}$badge}},
+              "metadata":{"lockupMetadataViewModel":{
+                "title":{"content":"$title"},
+                "metadata":{"contentMetadataViewModel":{"metadataRows":[
+                  {"metadataParts":[{"text":{"content":"T-Series",
+                    "commandRuns":[{"onTap":{"innertubeCommand":{
+                      "browseEndpoint":{"browseId":"UCq-Fj5jknLsUf-MWSy4_brA"}}}}]}}]}
+                ]}}
+              }}
+            }}
+        """.trimIndent()
+    }
+
+    @Test
+    fun uploadsLockupsBecomeCards() {
+        // The guest youtube.com uploads-playlist shape: lockup rows
+        // with the duration on the thumbnail badge. Shorts, missing
+        // durations and non-video lockups drop, as search rows do.
+        val json = """{"contents":[${lockup("up1")},${lockup("short", duration = "0:45")},
+            ${lockup("nodur", duration = null)},
+            ${lockup("pl", contentType = "LOCKUP_CONTENT_TYPE_PLAYLIST")},
+            ${lockup("up1", title = "Second copy")}]}"""
+        val songs = VideoYouTubeSearch.parseUploads(
+            Json.parseToJsonElement(json).jsonObject,
+        )
+        assertEquals(listOf("up1"), songs.map { it.videoId })
+        val song = songs.single()
+        assertEquals("Upload up1", song.title)
+        assertEquals("T-Series", song.artist)
+        assertEquals("UCq-Fj5jknLsUf-MWSy4_brA", song.artistId)
+        assertEquals("3:52", song.durationText)
+        assertTrue(song.isVideo)
+        assertEquals("https://i.ytimg.com/vi/up1/max.jpg", song.thumbnailUrl)
+    }
+
     @Test
     fun searchResultsBehaviourUnchangedOnParsedRows() {
         // The hook still runs rows through VideoFeed.searchResults:

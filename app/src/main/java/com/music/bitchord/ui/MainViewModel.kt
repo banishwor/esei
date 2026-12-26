@@ -2044,8 +2044,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             videoIdentity.accepts(generation, identity, videoIdentityKey())
         val fetched = coroutineScope {
             val manipuri = async {
-                YtMusicRepository.channelUploads(channels.manipuri.map { it.channelId })
-                    .getOrDefault(emptyList())
+                VideoYouTubeSearch.channelUploads(channels.manipuri.map { it.channelId })
             }
             val extras = async {
                 VideoYouTubeSearch.search(VideoFeed.MANIPURI_EXTRAS_QUERY)
@@ -2053,13 +2052,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             val hindi = async {
                 if (!fill) emptyList()
-                else YtMusicRepository.channelUploads(channels.hindi.map { it.channelId })
-                    .getOrDefault(emptyList())
+                else VideoYouTubeSearch.channelUploads(channels.hindi.map { it.channelId })
             }
             val english = async {
                 if (!fill) emptyList()
-                else YtMusicRepository.channelUploads(channels.english.map { it.channelId })
-                    .getOrDefault(emptyList())
+                else VideoYouTubeSearch.channelUploads(channels.english.map { it.channelId })
             }
             val subscriptions = async {
                 if (!wantSubscriptions) emptyList()
