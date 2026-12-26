@@ -17,7 +17,7 @@
 # the pushed page as soon as the card branch updates from main.
 #
 # On Video it taps the first card of the default shelf and shoots the
-# pushed watch page (Phase 1C), asserting "Up next" and "Audio only"
+# pushed watch page (Phase 1C), asserting "Up next" and "Listen only"
 # appeared, then Back returns to the feed; normal and font130.
 #
 # The tab set is Home, Explore, Video, Library, Search (Phase 1A tab
@@ -283,7 +283,7 @@ frame_gate_selftest() {
 }
 
 # From the Video feed: tap the first default-shelf card and shoot the
-# watch page as $1, asserting its Up next list and Audio only control
+# watch page as $1, asserting its Up next list and Listen only control
 # appeared (a no-op tap would shoot the feed again), then Back and
 # assert the feed returned.
 #
@@ -301,13 +301,26 @@ frame_gate_selftest() {
 # A still frame plus the streamed first-frame line is the milestone
 # proof; continuous playback is the phone test's to prove.
 watch_page_shot() {
-    dump || { failures+=("$1: UI dump failed on Video feed"); return; }
-    local point
-    point="$(shelf_card_point "New Manipuri songs")" || {
+    # The default shelf is channel-seeded over the network, so it can
+    # land after the tab tap's fixed sleep: poll the dump for the
+    # shelf title (bounded) instead of failing on the first frame.
+    # Title is the app's current string (video_shelf_new_manipuri);
+    # "New" was dropped with the channel-seeded shelves, and this
+    # walk kept looking for the old title, failing every run.
+    local point="" try
+    for try in $(seq 1 10); do
+        dump || { failures+=("$1: UI dump failed on Video feed"); return; }
+        if point="$(shelf_card_point "Manipuri songs")"; then
+            break
+        fi
+        point=""
+        sleep 3
+    done
+    if [ -z "$point" ]; then
         failures+=("$1: default shelf not found on Video feed")
         shot "$1"
         return
-    }
+    fi
     adb logcat -c >/dev/null 2>&1 || true
     {
         echo "watch: app pid before tap: $(adb shell pidof "$PKG" 2>/dev/null | tr -d '\r')"
@@ -365,8 +378,8 @@ watch_page_shot() {
         kill "$logcat_pid" >/dev/null 2>&1 || true
         return
     }
-    if ! tap_point "Up next" top >/dev/null || ! tap_point "Audio only" top >/dev/null; then
-        failures+=("$1: card tap did not open watch page (no Up next / Audio only)")
+    if ! tap_point "Up next" top >/dev/null || ! tap_point "Listen only" top >/dev/null; then
+        failures+=("$1: card tap did not open watch page (no Up next / Listen only)")
         kill "$logcat_pid" >/dev/null 2>&1 || true
         return
     fi
@@ -378,7 +391,7 @@ watch_page_shot() {
     echo "logcat: $1-logcat.txt ($(stat -c%s "$OUT/$1-logcat.txt" 2>/dev/null || echo 0) bytes, streamed)"
     tap_label "Back" top || { failures+=("$1: Back tap failed on watch page"); return; }
     dump || { failures+=("$1: UI dump failed after Back tap"); return; }
-    if tap_point "Audio only" top >/dev/null; then
+    if tap_point "Listen only" top >/dev/null; then
         failures+=("$1: Back did not return to Video feed")
     fi
 }
