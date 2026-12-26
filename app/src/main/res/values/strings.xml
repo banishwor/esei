@@ -1699,11 +1699,14 @@
     <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now — turn it on in Settings whenever you like.</string>
     <string name="video_guide_show_me">Show me</string>
     <string name="video_guide_skip">Skip</string>
-    <string name="video_guide_settings_hint">Turn on the Video tab switch below. The tab appears in the bottom bar straight away.</string>
+    <string name="video_guide_settings_hint">Turn the Video tab switch on once to continue. You can turn it off right after — the final choice is yours.</string>
     <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on — Show me points at the switch that controls it.</string>
-    <string name="video_guide_settings_hint_already_on">Your Video tab is already on — this is the switch that controls it. It sits in the bottom bar.</string>
+    <string name="video_guide_settings_hint_already_on">Your Video tab is already on. Toggle this switch once to continue — you can set it back right after, the final choice is yours.</string>
     <string name="video_guide_replay">Replay Video guide</string>
     <string name="video_guide_replay_subtitle">Show the Video tab guide again on Home</string>
+    <string name="video_guide_step_profile">Tap your profile picture to begin.</string>
+    <string name="video_guide_step_settings">Tap Settings.</string>
+    <string name="video_guide_step_appearance">Tap Appearance.</string>
     <string name="connect_download_pc">Download BitChord for PC</string>
     <string name="connect_download_pc_subtitle">The desktop app, free on GitHub</string>
 </resources>

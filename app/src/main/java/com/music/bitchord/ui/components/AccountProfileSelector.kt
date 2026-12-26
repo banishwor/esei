@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import com.music.bitchord.ui.icons.SfIcons
@@ -23,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,8 +32,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -64,9 +69,24 @@ fun AccountProfileSelector(
     onRemoveAccount: (GoogleAccountSession) -> Unit,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
+    /** Guide focus: only the Settings row is live, rest greyed. */
+    guideFocusSettings: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var managing by remember { mutableStateOf(false) }
+    var settingsRowBounds by remember { mutableStateOf<Rect?>(null) }
+    val listState = rememberLazyListState()
+    // Guide focus: Settings is the last row, below every account and
+    // profile. On a small / large-font screen or with many profiles
+    // it starts offscreen and is never composed, so its bounds stay
+    // null and the focus overlay would swallow every tap with no
+    // live target — a trap. Scroll it into view when the guide step
+    // starts (and if the account list changes under it) so the row
+    // composes, reports bounds, and is tappable.
+    val settingsIndex = 1 + accounts.sumOf { 1 + it.profiles.size } + 2
+    LaunchedEffect(guideFocusSettings, settingsIndex) {
+        if (guideFocusSettings) listState.scrollToItem(settingsIndex)
+    }
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val shape = MaterialTheme.shapes.extraLarge
     val surface = MaterialTheme.colorScheme.surface
@@ -86,6 +106,7 @@ fun AccountProfileSelector(
             fallbackTint = material.fallbackTint,
         )
     }
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = .48f))
             .clickable(onClick = onDismiss),
@@ -121,7 +142,7 @@ fun AccountProfileSelector(
         ) {
             // Room under the last row to match the space between rows, so the
             // list doesn't stop short against the card's edge.
-            LazyColumn(contentPadding = PaddingValues(bottom = 14.dp)) {
+            LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 14.dp)) {
                 item { Text(stringResource(R.string.switch_account), style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(20.dp, 18.dp, 20.dp, 8.dp)) }
@@ -140,9 +161,24 @@ fun AccountProfileSelector(
                 }
                 item { SelectorAction(SfIcons.Add, stringResource(R.string.add_account), onClick = onAddAccount) }
                 item { SelectorAction(SfIcons.Close, stringResource(R.string.manage_accounts)) { managing = !managing } }
-                item { SelectorAction(SfIcons.Settings, stringResource(R.string.settings), onClick = onOpenSettings) }
+                item {
+                    Box(Modifier.onGloballyPositioned {
+                        val pos = it.positionInWindow()
+                        settingsRowBounds = Rect(pos.x, pos.y, pos.x + it.size.width, pos.y + it.size.height)
+                    }) {
+                        SelectorAction(SfIcons.Settings, stringResource(R.string.settings), onClick = onOpenSettings)
+                    }
+                }
             }
         }
+    }
+    if (guideFocusSettings) {
+        VideoGuideFocusOverlay(
+            target = settingsRowBounds,
+            caption = stringResource(R.string.video_guide_step_settings),
+            onTargetTap = onOpenSettings,
+        )
+    }
     }
 }
 
