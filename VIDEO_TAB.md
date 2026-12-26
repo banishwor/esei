@@ -12,7 +12,10 @@ time of writing).
   ("Mixed for you") moved to a prominent card at the top of Explore.
 - Video tab is a native watch experience for any kind of video, not a
   browser in the app. No comments, subscribe buttons, channel pages,
-  Shorts, avatars, or view counts — those were deliberately stripped.
+  Shorts, or avatars — those were deliberately stripped. Cards and
+  search rows carry the YouTube-style line "Channel • 1.2M views •
+  3 days ago" where the source states it (Bani, 26 Dec 2026);
+  missing data shows only what is available, no blank gap.
 - Same design language as the rest of Esei. Wide 16:9 thumbnails inside
   the Video tab only.
 - **Settings toggle:** Video tab can be turned off in Settings. Off =
@@ -286,7 +289,7 @@ Scope: owned files + hooks listed above. Check, in priority order:
    stays out of Settings, Audio default, no player pill.
 
 Known deliberate omissions (not bugs): comments, subscribe/channel
-pages, Shorts, view counts/ages/avatars (not in data), data/Wi-Fi
+pages, Shorts, avatars, data/Wi-Fi
 guard setting. Comments and subscriptions-as-shelf were approved as
 later additions; subscriptions shelf is in scope, comments are not yet.
 

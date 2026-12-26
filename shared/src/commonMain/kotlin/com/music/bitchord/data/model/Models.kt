@@ -154,6 +154,13 @@ data class Song(
      * non-history rows (e.g. search results, library).
      */
     val feedbackToken: String? = null,
+    /**
+     * Display text the source row stated for a video upload —
+     * "1.2M views", "3 days ago" — for the Video tab's cards.
+     * Null where the source stated neither; never guessed.
+     */
+    val viewCountText: String? = null,
+    val publishedText: String? = null,
 ) {
     /** Legacy derived property: true if and only if [queueTier] is [QueueTier.AUTOPLAY]. */
     val fromAutoplay: Boolean get() = queueTier == QueueTier.AUTOPLAY

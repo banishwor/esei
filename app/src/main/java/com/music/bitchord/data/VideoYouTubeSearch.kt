@@ -135,6 +135,7 @@ object VideoYouTubeSearch {
         val seconds = durationSeconds(durationText) ?: return null
         if (seconds <= 60) return null
         val channel = metadata.lockupChannel()
+        val parts = metadata.lockupMetadataParts()
         return Song(
             videoId = videoId,
             title = title,
@@ -144,6 +145,12 @@ object VideoYouTubeSearch {
             artistId = channel?.second,
             artists = channel?.let { listOf(ArtistRef(it.first, it.second)) }.orEmpty(),
             isVideo = true,
+            viewCountText = parts.firstOrNull { it.contains("view", ignoreCase = true) },
+            publishedText = parts.firstOrNull {
+                it.contains("ago", ignoreCase = true) ||
+                    it.startsWith("Streamed", ignoreCase = true) ||
+                    it.startsWith("Premiered", ignoreCase = true)
+            },
         )
     }
 
@@ -190,6 +197,21 @@ object VideoYouTubeSearch {
             }
         }
         return null
+    }
+
+    /** Every metadata part's text, in row order (channel, views, age…). */
+    private fun JsonObject.lockupMetadataParts(): List<String> {
+        val rows = ((this["metadata"] as? JsonObject)
+            ?.get("contentMetadataViewModel") as? JsonObject)
+            ?.get("metadataRows") as? JsonArray ?: return emptyList()
+        return rows.flatMap { row ->
+            ((row as? JsonObject)?.get("metadataParts") as? JsonArray)
+                .orEmpty()
+                .mapNotNull { part ->
+                    ((part as? JsonObject)?.get("text") as? JsonObject)
+                        ?.text("content")?.takeIf { it.isNotBlank() }
+                }
+        }
     }
 
     private fun JsonObject.lockupThumbnailUrl(): String? {
@@ -274,6 +296,9 @@ object VideoYouTubeSearch {
             artistId = channel?.second,
             artists = channel?.let { listOf(ArtistRef(it.first, it.second)) }.orEmpty(),
             isVideo = true,
+            viewCountText = renderer.runsText("viewCountText")
+                ?: renderer.runsText("shortViewCountText"),
+            publishedText = renderer.runsText("publishedTimeText"),
         )
     }
 

@@ -64,6 +64,8 @@ class VideoYouTubeSearchTest {
         assertTrue(song.isVideo)
         // Widest thumbnail wins, protocol-relative made https.
         assertEquals("https://i.ytimg.com/vi/abc123/hqdefault.jpg", song.thumbnailUrl)
+        assertEquals("1.2M views", song.viewCountText)
+        assertEquals("3 days ago", song.publishedText)
     }
 
     @Test
@@ -91,6 +93,9 @@ class VideoYouTubeSearchTest {
         // against the Shorts guard), and live/upcoming streams all
         // drop, even when a stream states a length.
         assertEquals(listOf("keeper"), songs.map { it.videoId })
+        // No stated views/age: null, the card shows channel only.
+        assertEquals(null, songs.single().viewCountText)
+        assertEquals(null, songs.single().publishedText)
     }
 
     @Test
@@ -132,7 +137,11 @@ class VideoYouTubeSearchTest {
                 "metadata":{"contentMetadataViewModel":{"metadataRows":[
                   {"metadataParts":[{"text":{"content":"T-Series",
                     "commandRuns":[{"onTap":{"innertubeCommand":{
-                      "browseEndpoint":{"browseId":"UCq-Fj5jknLsUf-MWSy4_brA"}}}}]}}]}
+                      "browseEndpoint":{"browseId":"UCq-Fj5jknLsUf-MWSy4_brA"}}}}]}}]},
+                  {"metadataParts":[
+                    {"text":{"content":"456K views"}},
+                    {"text":{"content":"2 weeks ago"}}
+                  ]}
                 ]}}
               }}
             }}
@@ -159,6 +168,8 @@ class VideoYouTubeSearchTest {
         assertEquals("3:52", song.durationText)
         assertTrue(song.isVideo)
         assertEquals("https://i.ytimg.com/vi/up1/max.jpg", song.thumbnailUrl)
+        assertEquals("456K views", song.viewCountText)
+        assertEquals("2 weeks ago", song.publishedText)
     }
 
     @Test
