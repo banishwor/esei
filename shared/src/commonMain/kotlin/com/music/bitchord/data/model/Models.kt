@@ -612,6 +612,15 @@ data class ShelfItem(
     /** Stated length ("3:30") where the source row knew it, for the
      * duration chip on video cards and Up-next rows. Null states nothing. */
     val durationText: String? = null,
+    /**
+     * Display text the source row stated for a video upload —
+     * "1.2M views", "3 days ago" — carried beside [subtitle] (the
+     * channel) rather than packed into it, so a card can put the
+     * stats on their own line where a long channel name cannot
+     * truncate them away. Null where the source stated neither.
+     */
+    val viewCountText: String? = null,
+    val publishedText: String? = null,
 )
 
 /**

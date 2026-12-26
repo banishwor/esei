@@ -104,8 +104,11 @@ fun WatchUpNextHeader(
 /**
  * One Up-next row on the watch page, YouTube-clean: 16:9 thumbnail
  * with the stated duration as a chip in its corner, title (two lines
- * at most), then "Channel • 1.2M views • 3 days ago" showing only
- * what the source stated, and the ⋮ menu at the edge. No avatar.
+ * at most), then the channel on its own line and "1.2M views •
+ * 3 days ago" small under it — packed into one line, a long channel
+ * name truncated the age away (Bani's phone, 26 Dec 2026). Only
+ * what the source stated shows. The ⋮ menu at the edge. No avatar.
+ * Video search rows are this same row, so they get the same lines.
  * The duration chip only stands
  * where the source row stated a length; an unknown length shows
  * nothing rather than a guessed one.
@@ -162,15 +165,23 @@ fun WatchUpNextRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            val byline = listOfNotNull(
-                item.artist.takeIf { it.isNotBlank() },
+            if (item.artist.isNotBlank()) {
+                Text(
+                    text = item.artist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val stats = listOfNotNull(
                 item.viewCountText?.takeIf { it.isNotBlank() },
                 item.publishedText?.takeIf { it.isNotBlank() },
             ).joinToString(" • ")
-            if (byline.isNotBlank()) {
+            if (stats.isNotBlank()) {
                 Text(
-                    text = byline,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = stats,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

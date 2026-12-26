@@ -236,6 +236,35 @@ class VideoFeedTest {
     }
 
     @Test
+    fun statsRideBesideTheChannelIntoCardAndQueue() {
+        // Channel and stats stay separate fields end to end, so the
+        // card/row can draw stats on their own line instead of a
+        // long channel name truncating the age away, and Up next
+        // rows state the stats the feed card had.
+        val shelves = assemble(
+            defaults = listOf(
+                song("a").copy(
+                    artist = "Mrwhosetheboss",
+                    viewCountText = "2.4M views",
+                    publishedText = "3 days ago",
+                ),
+                song("b"),
+            ),
+        )
+        val item = shelves.single().items.first()
+        assertEquals("Mrwhosetheboss", item.subtitle)
+        assertEquals("2.4M views", item.viewCountText)
+        assertEquals("3 days ago", item.publishedText)
+        val (queue, _) = VideoFeed.watchQueue(shelves, "a")!!
+        assertEquals("Mrwhosetheboss", queue[0].artist)
+        assertEquals("2.4M views", queue[0].viewCountText)
+        assertEquals("3 days ago", queue[0].publishedText)
+        // A row stating neither keeps both null — nothing guessed.
+        assertEquals(null, queue[1].viewCountText)
+        assertEquals(null, queue[1].publishedText)
+    }
+
+    @Test
     fun watchQueuePutsSameChannelFirstAfterTheTappedCard() {
         fun card(id: String, artist: String) =
             ShelfItem("Title $id", artist, null, id, null, isVideo = true, durationText = "3:30")
