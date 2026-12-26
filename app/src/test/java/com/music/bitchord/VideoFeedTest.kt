@@ -507,12 +507,12 @@ class VideoFeedTest {
 
     @Test
     fun defaultChannelListsAreVerifiedShape() {
-        assertEquals(19, VideoFeed.MANIPURI_CHANNELS.size)
+        assertEquals(20, VideoFeed.MANIPURI_CHANNELS.size)
         assertEquals(19, VideoFeed.HINDI_CHANNELS.size)
         assertEquals(26, VideoFeed.ENGLISH_CHANNELS.size)
         val all = VideoFeed.MANIPURI_CHANNELS + VideoFeed.HINDI_CHANNELS +
             VideoFeed.ENGLISH_CHANNELS
-        assertEquals(64, all.map { it.channelId }.distinct().size)
+        assertEquals(65, all.map { it.channelId }.distinct().size)
         assertTrue(all.all { it.channelId.matches(Regex("UC[A-Za-z0-9_-]{22}")) })
         assertTrue(all.all { it.name.isNotBlank() })
     }
