@@ -349,11 +349,14 @@ back_destination_selftest() {
     rm -rf "$dir"
 }
 
-# After a watch-leg failure, stop playback and relaunch so the
-# remaining legs (Library/Search, font130) still produce evidence
-# instead of cascading from a retrying player or a wedged surface
-# (the #61 cascade: Library 0-byte PNG, Search/font130 lost). A gone
-# emulator cannot recover; that failure is already recorded.
+# After the watch leg, stop playback and relaunch so the remaining
+# legs (Library/Search, font130) start from a clean process instead
+# of cascading from a retrying player or a wedged surface (the #61
+# cascade: Library 0-byte PNG, Search/font130 lost; PR #62 run
+# 51972690142: watch UI + Back-to-feed passed, then the emulator died
+# on the Library leg anyway, while the previous run's recovery
+# relaunch let every later leg survive). A gone emulator cannot
+# recover; that failure is already recorded.
 recover_after_watch_failure() {
     if [ "$(timeout 5 adb get-state 2>/dev/null)" != "device" ]; then
         echo "watch recovery: emulator gone, cannot relaunch"
@@ -507,8 +510,8 @@ watch_page_shot() {
     done
     if [ "$destination" != "feed" ]; then
         failures+=("$1: Back did not return to Video feed (destination: $destination)")
-        recover_after_watch_failure
     fi
+    recover_after_watch_failure
 }
 
 shot() {
