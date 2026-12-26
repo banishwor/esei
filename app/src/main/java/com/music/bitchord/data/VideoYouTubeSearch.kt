@@ -98,6 +98,27 @@ object VideoYouTubeSearch {
     private val CHANNEL_ID = Regex("UC[A-Za-z0-9_-]{22}")
 
     /**
+     * A whole metadata part stating a view count, e.g. `456K
+     * views` or `No views` — never a substring, so a part that
+     * merely contains "view" (a channel name, say) cannot pass.
+     */
+    private val VIEW_COUNT = Regex("""(?i)^(no|\d[\d.,]*\s*[kmb]?)\s+views?$""")
+
+    /** A whole metadata part stating an age, e.g. `2 weeks ago`. */
+    private val PUBLISHED_AGE = Regex(
+        """(?i)^((streamed|premiered)\s+)?\d+\s+""" +
+            """(seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+ago$""",
+    )
+
+    /**
+     * The one part matching [shape], or null when none does or
+     * several disagree — an ambiguous stat stays hidden rather
+     * than guessed.
+     */
+    private fun List<String>.singleStat(shape: Regex): String? =
+        map { it.trim() }.filter { shape.matches(it) }.distinct().singleOrNull()
+
+    /**
      * `lockupViewModel` rows out of a youtube.com uploads-playlist
      * browse answer, in answer order, repeats keeping their first
      * copy. Same guards as [parse]: stated duration over a
@@ -135,7 +156,15 @@ object VideoYouTubeSearch {
         val seconds = durationSeconds(durationText) ?: return null
         if (seconds <= 60) return null
         val channel = metadata.lockupChannel()
+        // Channel identity is not a display stat: its part leaves
+        // the pool before views/age are picked, so a channel named
+        // e.g. "Interview Studio" or "Chicago Studio" can never
+        // stand in for the count or the age it merely contains
+        // as a substring.
         val parts = metadata.lockupMetadataParts()
+            .let { all ->
+                if (all.firstOrNull() == channel?.first) all.drop(1) else all
+            }
         return Song(
             videoId = videoId,
             title = title,
@@ -145,12 +174,8 @@ object VideoYouTubeSearch {
             artistId = channel?.second,
             artists = channel?.let { listOf(ArtistRef(it.first, it.second)) }.orEmpty(),
             isVideo = true,
-            viewCountText = parts.firstOrNull { it.contains("view", ignoreCase = true) },
-            publishedText = parts.firstOrNull {
-                it.contains("ago", ignoreCase = true) ||
-                    it.startsWith("Streamed", ignoreCase = true) ||
-                    it.startsWith("Premiered", ignoreCase = true)
-            },
+            viewCountText = parts.singleStat(VIEW_COUNT),
+            publishedText = parts.singleStat(PUBLISHED_AGE),
         )
     }
 
