@@ -17,6 +17,7 @@ import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.TopPicks
 import com.music.bitchord.data.VideoChannelList
+import com.music.bitchord.data.VideoChannelUploads
 import com.music.bitchord.data.VideoFeed
 import com.music.bitchord.data.VideoYouTubeSearch
 import com.music.bitchord.data.AppleArtistPhotos
@@ -2023,7 +2024,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * which list stands), merged round-robin by rank in
      * [VideoFeed.assemble], with Manipuri alone taking up to
      * two plain-YouTube search extras under its channel
-     * cards. Hindi/English are fill-only: fetched only while
+     * cards. Uploads are asked of plain youtube.com
+     * ([VideoChannelUploads]): the Music client's uploads
+     * browse answers empty signed out, which left the
+     * channel-only shelves missing on a fresh install.
+     * Hindi/English are fill-only: fetched only while
      * the personal shelves are thin, so a grown feed never
      * pays for uploads pages whose shelves would drop. A
      * failed channel contributes nothing; only a feed with
@@ -2044,7 +2049,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             videoIdentity.accepts(generation, identity, videoIdentityKey())
         val fetched = coroutineScope {
             val manipuri = async {
-                YtMusicRepository.channelUploads(channels.manipuri.map { it.channelId })
+                VideoChannelUploads.uploads(channels.manipuri.map { it.channelId })
                     .getOrDefault(emptyList())
             }
             val extras = async {
@@ -2053,12 +2058,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             val hindi = async {
                 if (!fill) emptyList()
-                else YtMusicRepository.channelUploads(channels.hindi.map { it.channelId })
+                else VideoChannelUploads.uploads(channels.hindi.map { it.channelId })
                     .getOrDefault(emptyList())
             }
             val english = async {
                 if (!fill) emptyList()
-                else YtMusicRepository.channelUploads(channels.english.map { it.channelId })
+                else VideoChannelUploads.uploads(channels.english.map { it.channelId })
                     .getOrDefault(emptyList())
             }
             val subscriptions = async {

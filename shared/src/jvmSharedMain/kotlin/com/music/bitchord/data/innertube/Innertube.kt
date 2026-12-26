@@ -700,6 +700,26 @@ object Innertube {
         put("params", "EgIQAQ==")
     }
 
+    /**
+     * youtube.com's own browse answer for [browseId], asked as the
+     * plain WEB client rather than YouTube Music.
+     *
+     * For the Video tab only, which is full YouTube while the rest of
+     * the app is YouTube Music. The tab's default shelves seed from
+     * each official channel's uploads playlist (`VL` + `UU…`): the
+     * Music client answers that browse with no contents at all when
+     * signed out (verified 26 Dec 2026 — home, channel and ordinary
+     * playlist browses answer guest, uploads playlists do not), so
+     * the shelves stood empty on a fresh install. youtube.com
+     * answers the same playlist guest. Anonymous like [webSearch] —
+     * no cookie, so nothing lands in the account's history. Parsing
+     * and the Video tab's guards live with the tab
+     * (VideoChannelUploads); this is only the wire call.
+     */
+    suspend fun webBrowse(browseId: String): JsonObject = webPost("browse") {
+        put("browseId", browseId)
+    }
+
     /** One anonymous plain-youtube.com POST as the WEB client. */
     private suspend fun webPost(
         endpoint: String,
