@@ -51,12 +51,15 @@ adb install -r "$APK" || { echo "install failed: $APK"; exit 1; }
 # animating mesh also defeats uiautomator dumps, so the tab bar is
 # unreachable by tapping through reliably. The dev build is debuggable,
 # so run-as can write its prefs: onboarding_complete skips the welcome,
+# video_tab_enabled turns the (off-by-default) Video tab on with the
+# one-time guide already done, so no guide prompt covers Home and the
+# Video shots can run,
 # reduce_animation freezes the mesh so dumps can reach idle and shots are
 # deterministic. Keys are AppSettings' (bitchord_settings); if they are
 # renamed this seeding stops working and the walk fails loudly with the
 # welcome page in 00-launch.png, which is the signal to update them here.
 seed_prefs() {
-    local xml='<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><boolean name="onboarding_complete" value="true" /><boolean name="reduce_animation" value="true" /></map>'
+    local xml='<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><boolean name="onboarding_complete" value="true" /><boolean name="reduce_animation" value="true" /><boolean name="video_tab_enabled" value="true" /><string name="video_guide_state">DONE</string></map>'
     printf '%s' "$xml" >"$OUT/.bitchord_settings.xml"
     adb push "$OUT/.bitchord_settings.xml" /data/local/tmp/bitchord_settings.xml >/dev/null 2>&1 || return 1
     adb shell run-as "$PKG" mkdir -p shared_prefs >/dev/null 2>&1 || return 1

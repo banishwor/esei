@@ -15,6 +15,7 @@ import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -128,6 +129,8 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -238,6 +241,14 @@ fun SettingsScreen(
     onOpenSection: (SettingsCategory) -> Unit = {},
     /** Opens a choice with more options than its row can show, as a page. */
     onOpenChoice: (SettingsChoiceKind) -> Unit = {},
+    /**
+     * The one-time Video guide's walkthrough: spotlight the real
+     * Video tab row (scroll to it, ring it) and offer Skip. The
+     * switch itself is the ordinary one — tapping it is what
+     * ends the guide.
+     */
+    highlightVideoTab: Boolean = false,
+    onSkipVideoGuide: () -> Unit = {},
 ) {
     val context = LocalContext.current
 
@@ -472,6 +483,19 @@ fun SettingsScreen(
     // What is left after a keystroke is a different list, and the offset the
     // last one was scrolled to means nothing in it.
     val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
+    // Guide spotlight: where the Video tab row landed on screen,
+    // so the page can scroll it into view once.
+    var videoTabRowTop by remember { mutableStateOf<Float?>(null) }
+    var videoTabScrolled by remember { mutableStateOf(false) }
+    LaunchedEffect(highlightVideoTab, videoTabRowTop) {
+        val top = videoTabRowTop
+        if (highlightVideoTab && top != null && !videoTabScrolled) {
+            videoTabScrolled = true
+            // Leave the row clear of the frosted top bar.
+            val target = (scrollState.value + top - 220f).toInt().coerceAtLeast(0)
+            scrollState.animateScrollTo(target)
+        }
+    }
     var isFirstSearchComposition by remember { mutableStateOf(true) }
     LaunchedEffect(searchQuery) {
         if (isFirstSearchComposition) {
@@ -1492,20 +1516,62 @@ fun SettingsScreen(
                     modifier = Modifier.padding(start = ROW_INSET, end = ROW_INSET, bottom = 14.dp),
                 )
             }
+            if (highlightVideoTab) {
+                // Guide walkthrough banner: what to do, and Skip —
+                // skipping here is final, the guide never nags again.
+                Column(
+                    modifier = Modifier.padding(
+                        start = GROUP_INSET + 4.dp,
+                        end = GROUP_INSET + 4.dp,
+                        top = 18.dp,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(R.string.video_guide_settings_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    TextButton(onClick = onSkipVideoGuide) {
+                        Text(stringResource(R.string.video_guide_skip))
+                    }
+                }
+            }
             val videoTabTitle = stringResource(R.string.video_tab)
             row(videoTabTitle, "video", "tab", "radio", "classic") {
-                SettingsRow(
-                    icon = SfIcons.Video,
-                    title = videoTabTitle,
-                    subtitle = stringResource(R.string.video_tab_subtitle),
-                    trailing = {
-                        IosSwitch(
-                            checked = videoTabEnabled,
-                            onCheckedChange = AppSettings::setVideoTabEnabled,
-                        )
-                    },
-                    onClick = { AppSettings.setVideoTabEnabled(!videoTabEnabled) },
-                )
+                Box(
+                    modifier = Modifier
+                        .onGloballyPositioned { videoTabRowTop = it.positionInWindow().y }
+                        .then(
+                            if (highlightVideoTab) {
+                                Modifier
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .border(
+                                        width = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        shape = RoundedCornerShape(14.dp),
+                                    )
+                                    .background(
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                                        shape = RoundedCornerShape(14.dp),
+                                    )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    SettingsRow(
+                        icon = SfIcons.Video,
+                        title = videoTabTitle,
+                        subtitle = stringResource(R.string.video_tab_subtitle),
+                        trailing = {
+                            IosSwitch(
+                                checked = videoTabEnabled,
+                                onCheckedChange = AppSettings::setVideoTabEnabled,
+                            )
+                        },
+                        onClick = { AppSettings.setVideoTabEnabled(!videoTabEnabled) },
+                    )
+                }
             }
             val animatedCoverArtTitle = stringResource(R.string.animated_cover_art)
             // Carries the keywords of the rows that only appear once it is on,

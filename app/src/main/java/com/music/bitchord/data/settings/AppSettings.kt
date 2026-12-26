@@ -14,6 +14,8 @@ import androidx.media3.common.Player
 import com.music.bitchord.BuildConfig
 import com.music.bitchord.auth.AuthStore
 import com.music.bitchord.data.Http
+import com.music.bitchord.data.VideoGuide
+import com.music.bitchord.data.VideoGuideState
 import com.music.bitchord.data.scrobbling.ScrobbleRetry
 import com.music.bitchord.data.canvas.SpotifyToken
 import com.music.bitchord.data.innertube.StreamResolver
@@ -735,13 +737,19 @@ object AppSettings {
     val disableArtistVideo = MutableStateFlow(false)
 
     /**
-     * The Video tab (feed, video search, watch page). On by default;
-     * off restores the classic music-first layout — the Radio tab
-     * back in its old slot, Video surfaces hidden. Listening and
-     * search history are untouched either way, and the full player's
-     * own picture (BitChord music-player video) is not this switch.
+     * The Video tab (feed, video search, watch page). Off by
+     * default — fresh installs and updates alike (Bani, 26 Dec
+     * 2026) — until the user turns it on here or through the
+     * one-time guide ([videoGuideState]). Off is the classic
+     * music-first layout: the Radio tab in its slot, Video
+     * surfaces hidden. Listening and search history are untouched
+     * either way, and the full player's own picture (BitChord
+     * music-player video) is not this switch.
      */
-    val videoTabEnabled = MutableStateFlow(true)
+    val videoTabEnabled = MutableStateFlow(false)
+
+    /** Where the one-time Video tab guide stands; see [VideoGuide]. */
+    val videoGuideState = MutableStateFlow(VideoGuideState.DONE)
 
     /**
      * Whether [animatedCanvas] is allowed to actually stream on a metered
@@ -1419,7 +1427,18 @@ object AppSettings {
         }
         animatedCanvas.value = prefs.getBoolean(KEY_ANIMATED_CANVAS, true)
         disableArtistVideo.value = prefs.getBoolean(KEY_DISABLE_ARTIST_VIDEO, false)
-        videoTabEnabled.value = prefs.getBoolean(KEY_VIDEO_TAB_ENABLED, true)
+        videoTabEnabled.value = prefs.getBoolean(KEY_VIDEO_TAB_ENABLED, false)
+        // Derived once and stored, so fresh-vs-update is decided by
+        // the install that first ran this build, not re-guessed on
+        // every launch. A toggle ever touched cancels the guide.
+        videoGuideState.value = VideoGuide.initial(
+            stored = prefs.getString(KEY_VIDEO_GUIDE_STATE, null),
+            toggleEverTouched = prefs.contains(KEY_VIDEO_TAB_ENABLED),
+            onboardingComplete = onboardingComplete.value,
+        )
+        if (!prefs.contains(KEY_VIDEO_GUIDE_STATE)) {
+            prefs.edit().putString(KEY_VIDEO_GUIDE_STATE, videoGuideState.value.name).apply()
+        }
         canvasOverCellular.value = prefs.getBoolean(KEY_CANVAS_OVER_CELLULAR, false)
         disableSpotifyCanvas.value = prefs.getBoolean(KEY_DISABLE_SPOTIFY_CANVAS, false)
         spotifyCanvasAutoHide.value = prefs.getBoolean(KEY_SPOTIFY_CANVAS_AUTO_HIDE, true)
@@ -2227,7 +2246,20 @@ object AppSettings {
 
     fun setVideoTabEnabled(value: Boolean) {
         videoTabEnabled.value = value
-        prefs.edit().putBoolean(KEY_VIDEO_TAB_ENABLED, value).apply()
+        // Touching the real switch answers the guide for good —
+        // through the walkthrough or manually before it, enabled
+        // or enabled-then-disabled. It never asks again.
+        videoGuideState.value = VideoGuideState.DONE
+        prefs.edit()
+            .putBoolean(KEY_VIDEO_TAB_ENABLED, value)
+            .putString(KEY_VIDEO_GUIDE_STATE, VideoGuideState.DONE.name)
+            .apply()
+    }
+
+    /** The guide was skipped or finished: off stays, never nag again. */
+    fun completeVideoGuide() {
+        videoGuideState.value = VideoGuideState.DONE
+        prefs.edit().putString(KEY_VIDEO_GUIDE_STATE, VideoGuideState.DONE.name).apply()
     }
 
     fun setCanvasOverCellular(value: Boolean) {
@@ -2998,6 +3030,7 @@ object AppSettings {
     private const val KEY_ANIMATED_CANVAS = "animated_canvas"
     private const val KEY_DISABLE_ARTIST_VIDEO = "disable_artist_video"
     private const val KEY_VIDEO_TAB_ENABLED = "video_tab_enabled"
+    private const val KEY_VIDEO_GUIDE_STATE = "video_guide_state"
     private const val KEY_CANVAS_OVER_CELLULAR = "canvas_over_cellular"
     private const val KEY_DISABLE_SPOTIFY_CANVAS = "disable_spotify_canvas"
     private const val KEY_SPOTIFY_CANVAS_AUTO_HIDE = "spotify_canvas_auto_hide"

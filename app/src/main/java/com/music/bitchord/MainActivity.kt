@@ -96,6 +96,7 @@ import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -151,6 +152,10 @@ import com.music.bitchord.data.listentogether.JamInviteLink
 import com.music.bitchord.data.listentogether.ListenTogether
 import com.music.bitchord.data.listentogether.partyQueueIndexOf
 import com.music.bitchord.data.NerdStats
+import com.music.bitchord.data.VideoGuide
+import com.music.bitchord.data.VideoGuideState
+import com.music.bitchord.data.stats.ListeningStats
+import com.music.bitchord.data.stats.ReplayPeriod
 import com.music.bitchord.data.TrackLog
 import com.music.bitchord.data.innertube.InnertubeParser
 import com.music.bitchord.data.model.BrowseType
@@ -215,6 +220,7 @@ import com.music.bitchord.ui.screens.SignatureApiEditor
 import com.music.bitchord.ui.components.GlobalProxyEditorAlert
 import com.music.bitchord.ui.components.SourceProxyEditorAlert
 import com.music.bitchord.ui.screens.SettingsScreen
+import com.music.bitchord.ui.screens.SettingsCategory
 import com.music.bitchord.ui.screens.SourceEditorAlert
 import com.music.bitchord.ui.screens.SourcesScreen
 import com.music.bitchord.data.sources.TrackMatcher
@@ -659,11 +665,16 @@ private fun BitChordApp(
     var videoSearchDraft by rememberSaveable { mutableStateOf("") }
     var videoSearchFresh by rememberSaveable { mutableStateOf(false) }
     val videoSearchListState = rememberLazyListState()
-    // Settings toggle, on by default. Off is the classic music-first
-    // layout: slot 2 is the Radio tab again and every Video surface
-    // (feed, video search, watch page, return pill) stands down.
-    // History and the full player's picture are untouched.
+    // Settings toggle, off by default (Bani, 26 Dec 2026). Off is
+    // the classic music-first layout: slot 2 is the Radio tab
+    // again and every Video surface (feed, video search, watch
+    // page, return pill) stands down. History and the full
+    // player's picture are untouched. The one-time guide offers
+    // the tab once — see VideoGuide.
     val videoTabEnabled by AppSettings.videoTabEnabled.collectAsStateWithLifecycle()
+    val videoGuideState by AppSettings.videoGuideState.collectAsStateWithLifecycle()
+    var showVideoGuidePrompt by rememberSaveable { mutableStateOf(false) }
+    var videoGuideWalkthrough by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(videoTabEnabled) {
         if (!videoTabEnabled) {
             showWatchPage = false
@@ -2768,6 +2779,61 @@ private fun BitChordApp(
         bottom = if (player.song != null && !hideMiniPlayer) 210.dp else 140.dp,
     )
 
+    // One-time Video guide: offered at a natural moment only —
+    // Home, nothing pushed over it, welcome done, nothing playing
+    // (never mid-song). Update installs on first open; fresh
+    // installs after some listening (offline counts, the totals
+    // are the device's own). Skip and any manual toggle cancel
+    // it permanently in AppSettings.
+    val videoGuideNaturalMoment = onboardingComplete &&
+        selectedTab == TAB_HOME && route == null && detail == null &&
+        !showNowPlaying && !player.isPlaying && !videoGuideWalkthrough
+    LaunchedEffect(
+        videoGuideState,
+        videoGuideNaturalMoment,
+        appForeground,
+        player.song?.videoId,
+    ) {
+        if (showVideoGuidePrompt) return@LaunchedEffect
+        when (videoGuideState) {
+            VideoGuideState.PENDING_UPDATE -> {
+                if (VideoGuide.shouldShow(
+                        videoGuideState,
+                        onboardingComplete,
+                        videoGuideNaturalMoment,
+                    )
+                ) {
+                    showVideoGuidePrompt = true
+                }
+            }
+            VideoGuideState.PENDING_FRESH -> {
+                if (!videoGuideNaturalMoment) return@LaunchedEffect
+                val summary = ListeningStats.summary(ReplayPeriod.ALL_TIME)
+                if (VideoGuide.shouldShow(
+                        videoGuideState,
+                        onboardingComplete,
+                        videoGuideNaturalMoment,
+                        totalPlays = summary.totalPlays,
+                        totalListenedMs = summary.totalMs,
+                    )
+                ) {
+                    showVideoGuidePrompt = true
+                }
+            }
+            VideoGuideState.DONE -> Unit
+        }
+    }
+    // Walkthrough end: the user tapped the real switch on. The
+    // guide is already DONE in AppSettings; land on the tab that
+    // just appeared so the result is visible.
+    LaunchedEffect(videoTabEnabled, videoGuideWalkthrough) {
+        if (videoGuideWalkthrough && videoTabEnabled) {
+            videoGuideWalkthrough = false
+            navigator.clear()
+            selectedTab = TAB_VIDEO
+        }
+    }
+
     // What colour the page currently under the bars is. The fades either end
     // of the screen are flat colour wherever their blur has least to say, so
     // handing them the theme's background puts a black band on a page that is
@@ -3617,6 +3683,11 @@ private fun BitChordApp(
                                     onConfirmBitPerfect = { confirmBitPerfect = it },
                                     onConfirmFixedVolume = { confirmFixedVolume = true },
                                     contentPadding = listPadding,
+                                    highlightVideoTab = videoGuideWalkthrough,
+                                    onSkipVideoGuide = {
+                                        videoGuideWalkthrough = false
+                                        AppSettings.completeVideoGuide()
+                                    },
                                 )
                             } else if (page != null) {
                                 // Local Music, Downloads and the other device folders are
@@ -6781,6 +6852,46 @@ private fun BitChordApp(
             updateNotice?.let { update ->
                 UpdateDialogHost(update, hazeState, onClose = { showUpdateDialog = false })
             }
+        }
+
+        // One-time Video guide prompt. "Show me" is a walkthrough,
+        // not a switch flipped from here: it opens the real
+        // Settings page with the actual Video tab row spotlighted,
+        // and the user's own tap on that switch ends the guide.
+        if (showVideoGuidePrompt && videoGuideState != VideoGuideState.DONE) {
+            AlertDialog(
+                onDismissRequest = {
+                    // Dismissing is skipping: never nag again.
+                    showVideoGuidePrompt = false
+                    AppSettings.completeVideoGuide()
+                },
+                title = { Text(stringResource(R.string.video_guide_title)) },
+                text = { Text(stringResource(R.string.video_guide_body)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showVideoGuidePrompt = false
+                            videoGuideWalkthrough = true
+                            navigator.pushAll(
+                                AppRoute.Settings,
+                                AppRoute.SettingsSection(SettingsCategory.APPEARANCE),
+                            )
+                        },
+                    ) {
+                        Text(stringResource(R.string.video_guide_show_me))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showVideoGuidePrompt = false
+                            AppSettings.completeVideoGuide()
+                        },
+                    ) {
+                        Text(stringResource(R.string.video_guide_skip))
+                    }
+                },
+            )
         }
 
         if (showLyricsSources) {
