@@ -105,6 +105,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -186,6 +189,8 @@ import com.music.bitchord.data.settings.PlayerTheme
 import com.music.bitchord.data.stats.Backup
 import com.music.bitchord.playback.AudioCache
 import com.music.bitchord.ui.player.fullBleedArtworkAvailable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import java.util.Locale
@@ -494,26 +499,55 @@ fun SettingsScreen(
     val scrollState = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
     // Guide spotlight: where the Video tab row landed on screen,
     // so the page can scroll it into view once.
-    var videoTabRowTop by remember { mutableStateOf<Float?>(null) }
     var videoTabRowBounds by remember { mutableStateOf<Rect?>(null) }
     var appearanceRowBounds by remember { mutableStateOf<Rect?>(null) }
     var videoTabScrolled by remember { mutableStateOf(false) }
-    LaunchedEffect(highlightVideoTab, videoTabRowTop) {
-        val top = videoTabRowTop
-        if (highlightVideoTab && top != null && !videoTabScrolled) {
-            videoTabScrolled = true
+    var appearanceScrolled by remember { mutableStateOf(false) }
+    // Guide auto-scroll, keyed on the step alone — never on the
+    // row geometry. Keying on bounds let the first scroll movement
+    // update the key, cancel animateScrollTo, and strand the row
+    // offscreen with the scrolled flag already set (Lucy/Sophi
+    // #58 lockout: overlay swallowing taps, Back blocked). Here
+    // the effect waits for bounds, scrolls, then only marks the
+    // row scrolled once it is visibly in place, retrying from the
+    // fresh bounds if it is not; if it never lands, the overlay's
+    // offscreen recovery keeps the step escapable.
+    val guideViewportPx = with(LocalDensity.current) {
+        LocalConfiguration.current.screenHeightDp.dp.toPx()
+    }
+    suspend fun scrollGuideRowIntoView(
+        bounds: () -> Rect?,
+        markScrolled: () -> Unit,
+    ) {
+        repeat(4) {
+            val row = snapshotFlow { bounds() }.first { it != null }!!
+            val centre = row.center.y
+            if (row.top >= 120f && centre <= guideViewportPx - 80f) {
+                markScrolled()
+                return
+            }
             // Leave the row clear of the frosted top bar.
-            val target = (scrollState.value + top - 220f).toInt().coerceAtLeast(0)
+            val target = (scrollState.value + row.top - 220f).toInt().coerceAtLeast(0)
             scrollState.animateScrollTo(target)
+            delay(120)
+        }
+        val row = bounds()
+        if (row != null && row.top >= 120f && row.center.y <= guideViewportPx - 80f) {
+            markScrolled()
         }
     }
-    var appearanceScrolled by remember { mutableStateOf(false) }
-    LaunchedEffect(guideFocusAppearance, appearanceRowBounds) {
-        val bounds = appearanceRowBounds
-        if (guideFocusAppearance && bounds != null && !appearanceScrolled) {
-            appearanceScrolled = true
-            val target = (scrollState.value + bounds.top - 220f).toInt().coerceAtLeast(0)
-            scrollState.animateScrollTo(target)
+    LaunchedEffect(highlightVideoTab) {
+        if (!highlightVideoTab) {
+            videoTabScrolled = false
+        } else if (!videoTabScrolled) {
+            scrollGuideRowIntoView({ videoTabRowBounds }) { videoTabScrolled = true }
+        }
+    }
+    LaunchedEffect(guideFocusAppearance) {
+        if (!guideFocusAppearance) {
+            appearanceScrolled = false
+        } else if (!appearanceScrolled) {
+            scrollGuideRowIntoView({ appearanceRowBounds }) { appearanceScrolled = true }
         }
     }
     var isFirstSearchComposition by remember { mutableStateOf(true) }
@@ -1541,7 +1575,6 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .onGloballyPositioned {
-                            videoTabRowTop = it.positionInWindow().y
                             val pos = it.positionInWindow()
                             videoTabRowBounds = Rect(
                                 pos.x, pos.y,

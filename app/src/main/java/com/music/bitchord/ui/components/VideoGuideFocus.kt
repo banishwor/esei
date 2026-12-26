@@ -40,7 +40,9 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -49,6 +51,23 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+
+/**
+ * A spotlight target is only usable when its centre lies inside
+ * the overlay: a row the scrolling page composed below the fold
+ * reports non-null bounds, so null alone is not the trap test —
+ * offscreen bounds trap exactly the same way (Lucy/Sophi, #58).
+ */
+internal fun guideTargetReachable(
+    localTarget: Rect?,
+    overlaySize: IntSize,
+): Boolean {
+    if (localTarget == null) return false
+    if (overlaySize.width <= 0 || overlaySize.height <= 0) return false
+    val centre = localTarget.center
+    return centre.x >= 0f && centre.x <= overlaySize.width &&
+        centre.y >= 0f && centre.y <= overlaySize.height
+}
 
 /**
  * Focus mode for the Video guide walkthrough (Bani, 26 Dec 2026):
@@ -75,17 +94,24 @@ fun VideoGuideFocusOverlay(
         label = "guideHandPulse",
     )
     val primary = MaterialTheme.colorScheme.primary
-    // Safe recovery: if the target never reports bounds (row below
-    // the viewport and auto-scroll could not compose it, layout
-    // change, rotation), a null target must not trap the user —
-    // every tap swallowed, Back blocked, no caption. After a grace
-    // period for normal layout/scroll, the caption stands on its
-    // own and any tap advances the step exactly as tapping the
-    // target would. The guide stays compulsory; it just cannot
-    // dead-end on a bounds failure.
-    var recovery by remember(target) { mutableStateOf(false) }
-    LaunchedEffect(target) {
-        if (target == null) {
+    // Safe recovery: if the target never becomes reachable — no
+    // bounds at all, or non-null bounds whose centre sits outside
+    // the overlay because auto-scroll left the row below the fold
+    // (short/landscape viewport, 130% font) — it must not trap the
+    // user: every tap swallowed, Back blocked, caption offscreen.
+    // After a grace period for normal layout/scroll, the caption
+    // stands on its own and any tap advances the step exactly as
+    // tapping the target would. The timer restarts whenever the
+    // target moves, so a scroll still in flight never trips it;
+    // only a target settled unreachable does. The guide stays
+    // compulsory; it just cannot dead-end on a bounds failure.
+    var overlaySize by remember { mutableStateOf(IntSize.Zero) }
+    val reachable = guideTargetReachable(target?.translate(-origin), overlaySize)
+    var recovery by remember { mutableStateOf(false) }
+    LaunchedEffect(target, overlaySize) {
+        if (reachable) {
+            recovery = false
+        } else {
             delay(1500)
             recovery = true
         }
@@ -93,6 +119,7 @@ fun VideoGuideFocusOverlay(
     Box(
         modifier
             .fillMaxSize()
+            .onSizeChanged { overlaySize = it }
             .onGloballyPositioned { origin = it.positionInWindow() }
             .semantics {
                 contentDescription = caption
@@ -101,7 +128,7 @@ fun VideoGuideFocusOverlay(
             .pointerInput(target, origin, recovery) {
                 detectTapGestures { tap ->
                     val local = target?.translate(-origin)
-                    if (recovery && local == null) onTargetTap()
+                    if (recovery) onTargetTap()
                     else if (local != null && local.inflate(12f).contains(tap)) onTargetTap()
                     // Everywhere else: swallowed. Focus means focus.
                 }
@@ -132,7 +159,7 @@ fun VideoGuideFocusOverlay(
                 )
             }
         }
-        if (target == null && recovery) {
+        if (recovery) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -147,7 +174,7 @@ fun VideoGuideFocusOverlay(
                     modifier = Modifier.padding(16.dp))
             }
         }
-        if (target != null) {
+        if (target != null && !recovery) {
             val local = target.translate(-origin)
             // Hand tap on the target's lower-right, pulsing in.
             val handSize = 40.dp

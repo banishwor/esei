@@ -1,8 +1,11 @@
 package com.music.bitchord
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntSize
 import com.music.bitchord.data.VideoGuide
 import com.music.bitchord.data.VideoGuideState
 import com.music.bitchord.data.VideoGuideStep
+import com.music.bitchord.ui.components.guideTargetReachable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -205,6 +208,22 @@ class VideoGuideTest {
             VideoGuideStep.HOME_PROFILE,
             VideoGuide.afterToggle(VideoGuideStep.HOME_PROFILE),
         )
+    }
+
+    @Test
+    fun focusTargetReachableOnlyWithCentreOnScreen() {
+        val overlay = IntSize(1080, 800) // short/landscape viewport
+        // Row scrolled into view: reachable, spotlight stands.
+        assertTrue(guideTargetReachable(Rect(40f, 300f, 1040f, 420f), overlay))
+        // Non-null but below the fold (auto-scroll stranded it):
+        // unreachable, so overlay recovery must take over instead
+        // of swallowing every tap with Back blocked.
+        assertFalse(guideTargetReachable(Rect(40f, 900f, 1040f, 1020f), overlay))
+        // Stranded above the viewport, and no bounds at all.
+        assertFalse(guideTargetReachable(Rect(40f, -300f, 1040f, -180f), overlay))
+        assertFalse(guideTargetReachable(null, overlay))
+        // Overlay not measured yet: never claim reachable.
+        assertFalse(guideTargetReachable(Rect(40f, 300f, 1040f, 420f), IntSize.Zero))
     }
 
     @Test

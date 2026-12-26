@@ -180,7 +180,11 @@ main `e26e2b28`).
    target with an animated hand tap — profile icon, then the
    Settings row in the account sheet (signed out, the profile
    tap lands in Settings directly), then Appearance, then the
-   Video tab switch (Settings auto-scrolls to it). No Back or
+   Video tab switch (Settings auto-scrolls to it; the scroll is
+   keyed on the step, never row geometry, and only counts once
+   the row is visibly in place — a target settled offscreen or
+   boundless falls back to a tap-anywhere caption instead of
+   trapping the user). No Back or
    Skip once inside; Skip lives only on the prompt before
    "Show me" (= off, never nag again). One toggle of the real
    switch completes it — including a replay started already-on,
