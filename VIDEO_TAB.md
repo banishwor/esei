@@ -175,7 +175,12 @@ time of writing).
    "Show me" opens the real Settings page with the actual Video
    tab row spotlighted (scrolled to, ringed); the user's tap on
    the real switch turns the tab on, lands on it, and ends the
-   guide. Skip anywhere = off, never nag again. Enabling (or
+   guide. Skip anywhere = off, never nag again — including
+   leaving the walkthrough unanswered (Back from Appearance to
+   the Settings list or out of Settings, or a restart without
+   the page), which persists DONE so a later Settings visit
+   neither spotlights the row nor jumps on a manual toggle.
+   Enabling (or
    enabling-then-disabling) manually before the guide cancels it
    permanently. State lives in `VideoGuide` +
    `AppSettings.videoGuideState`; prompt/walkthrough wiring is in

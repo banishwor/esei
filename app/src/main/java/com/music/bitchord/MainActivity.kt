@@ -2833,6 +2833,24 @@ private fun BitChordApp(
             selectedTab = TAB_VIDEO
         }
     }
+    // Walkthrough left unanswered — Back from Appearance to the
+    // Settings list or out of Settings, another page taking its
+    // place, or a restart restoring the flag without the page.
+    // Leaving is skipping: persist DONE, or a later Settings visit
+    // would spotlight the row unasked and a manual toggle would
+    // jump to the Video tab. "Show me" sets the flag and pushes
+    // Appearance in the same tap, so the page is already on top
+    // when this first runs.
+    LaunchedEffect(route, videoGuideWalkthrough) {
+        if (VideoGuide.walkthroughLeft(
+                videoGuideWalkthrough,
+                route == AppRoute.SettingsSection(SettingsCategory.APPEARANCE),
+            )
+        ) {
+            videoGuideWalkthrough = false
+            AppSettings.completeVideoGuide()
+        }
+    }
 
     // What colour the page currently under the bars is. The fades either end
     // of the screen are flat colour wherever their blur has least to say, so
