@@ -391,7 +391,7 @@ class VideoFeedTest {
             mostSearched: List<SearchHistoryEntity>,
             recent: List<Song>,
         ) = VideoFeed.assemble(
-            mostSearched, recent, listOf(song("manipuri")),
+            mostSearched, recent, listOf(listOf(song("manipuri"))),
             mostSearchedTitle = "Most searched",
             recentTitle = "Listen again",
             defaultTitle = "Manipuri songs",

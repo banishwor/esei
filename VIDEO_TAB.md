@@ -57,11 +57,11 @@ time of writing).
    extras from a plain-YouTube "Manipur Song" search under its
    channel cards, deduped against them (dedupe-next); Hindi/English
    are channel-only, no search. Implement first, list told,
-   add/remove later — the told list (64 channels, every id
-   name-checked against the channel's own feed before landing;
-   H360 excluded, no verified id, never guess one):
+   add/remove later — the told list (65 channels, every id
+   verified before landing; H360 PICTURES from Bani's supplied
+   link):
 
-   Manipuri (19):
+   Manipuri (20):
    - MAMI TAIBANG — `UCVzMjM4S_VyeUm2XqVvhGpQ`
    - SANDON RECORDS — `UCCOvRxshdh4YxUIwr8bjZEA`
    - Laishram Pictures — `UCGsoLLKeuaLegVfIsCxN_4g`
@@ -81,6 +81,7 @@ time of writing).
    - LIKLAM FILM PRODUCTION — `UC2fJdqYAIhfQOi0IMctLDKg`
    - KR FILMS PRODUCTION — `UCAidrfS4wsWgDV_msVe_D7g`
    - Arbin Soibam — `UCXB84azuy16CWqJroyTztfA`
+   - H360 PICTURES — `UCZnc7GjdVWPMFNmEDNu4MpA`
 
    Hindi (19):
    - T-Series — `UCq-Fj5jknLsUf-MWSy4_brA`

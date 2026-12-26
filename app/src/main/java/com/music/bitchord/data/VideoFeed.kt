@@ -34,10 +34,9 @@ object VideoFeed {
      * channel id. Bani's order, 25-26 Dec 2026: search-seeded
      * defaults are rejected (unofficial/spam uploads); all three
      * defaults are official channels only, implement first and
-     * add/remove from the told list later. H360 is deliberately
-     * absent — no verified id, and ids are never guessed. Every id
-     * below was name-checked against the channel's own feed before
-     * landing (64/64 matched).
+     * add/remove from the told list later. Every id below was
+     * verified before landing (65 channels: Manipuri 20, Hindi 19,
+     * English 26; H360 PICTURES from Bani's supplied link).
      */
     data class DefaultChannel(val name: String, val channelId: String)
 
@@ -61,6 +60,7 @@ object VideoFeed {
         DefaultChannel("LIKLAM FILM PRODUCTION", "UC2fJdqYAIhfQOi0IMctLDKg"),
         DefaultChannel("KR FILMS PRODUCTION", "UCAidrfS4wsWgDV_msVe_D7g"),
         DefaultChannel("Arbin Soibam", "UCXB84azuy16CWqJroyTztfA"),
+        DefaultChannel("H360 PICTURES", "UCZnc7GjdVWPMFNmEDNu4MpA"),
     )
 
     val HINDI_CHANNELS = listOf(
