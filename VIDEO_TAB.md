@@ -3,8 +3,9 @@
 This document exists so that any developer or AI agent can understand, audit,
 fix, omit, or delete Esei's Video tab without reading the whole codebase.
 It describes the feature as built in December 2026 on top of Esei
-(v1.11.2 base, upstream BitChord v1.11.1; upstream v1.12 merge pending at
-time of writing).
+(v1.11.2 base; upstream BitChord v1.12 merged 26 Dec 2026, so the
+merged tree is versionName 1.12 / versionCode 49 — checked against
+main `e26e2b28`).
 
 ## What the Video tab is
 
@@ -247,7 +248,8 @@ Related but **not** Video-tab-owned (keep if removing Video tab):
 
 Removing the tab cleanly means reverting the Video-related parts of:
 - `MainActivity.kt` — bottom-bar tab list (Video replaces Radio),
-  watch/PiP presentation routing, mini-player behaviour.
+  watch/PiP presentation routing, mini-player behaviour, guide
+  prompt/walkthrough wiring (rule 9, incl. replay landing).
 - `ui/MainViewModel.kt` — feed loading, shelf state, search-count
   recording, watch queue, the one `searchVideos` hook into
   `VideoYouTubeSearch` (rule 8), and the one `fetchVideo` hook
@@ -263,17 +265,18 @@ Removing the tab cleanly means reverting the Video-related parts of:
 - `playback/MusicOnlyPlayback.kt` — presentation override latch.
 - `download/AutoSave.kt` — origin gate (Video-tab plays excluded).
 - `data/settings/AppSettings.kt` — Video tab on/off setting (off
-  by default) + guide state.
+  by default) + guide state (`replayVideoGuide()` re-arms it).
 - `data/settings/SearchHistory.kt` — search-term count tracking
   (forward-only; counts start from the build that added them).
-- `ui/screens/SettingsSheet.kt` — Video tab toggle row + guide
-  spotlight.
+- `ui/screens/SettingsSheet.kt` — Video tab toggle row, guide
+  spotlight/banner, "Replay Video guide" row.
 - `ui/components/SongActionsMenu.kt` — "Watch video / Audio only" and
   "Listen only" rows.
 - `sharedUi/.../ui/screens/ExploreScreen.kt` — Radio card at top
   (keep the card if Radio should stay reachable without the tab).
 - `shared/.../data/model/Models.kt`, `SearchHistoryEntity.kt` —
-  video flags / count fields.
+  video flags / count fields, incl. `viewCountText`/`publishedText`
+  stats carried on cards and queue songs.
 - `sharedUi/.../ui/icons/BitChordIcons.kt` — Video tab icon.
 - Strings: tab-owned `video_*` keys in
   `app/src/main/res/values/strings.xml` and locale files; keep locale
