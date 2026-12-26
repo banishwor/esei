@@ -1262,8 +1262,11 @@ object YtMusicRepository {
      * bad seed list cannot fan out; a channel that fails or
      * has no uploads contributes an empty list in its place
      * rather than failing the shelf or shifting the order.
-     * Guest-capable: the browse asks as guest when signed out,
-     * which the default shelves rely on for fresh installs.
+     * NOT guest-capable: guest Music browse of an uploads
+     * playlist answers empty (measured 26 Dec 2026), so the
+     * default shelves read plain youtube.com instead
+     * (VideoYouTubeSearch.channelUploads); this fetch serves
+     * the signed-in subscriptions shelf.
      * Concurrency is bounded across every caller by
      * [channelUploadsGate], so three seed shelves plus
      * subscriptions never ask ~65 pages at once.

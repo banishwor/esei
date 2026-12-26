@@ -700,6 +700,21 @@ object Innertube {
         put("params", "EgIQAQ==")
     }
 
+    /**
+     * youtube.com's own browse answer for [browseId], asked as the
+     * plain WEB client. For the Video tab's channel-seeded default
+     * shelves: the same uploads playlist (`VLUU…`) asked of YT
+     * Music as a guest answers an empty shell (measured 26 Dec
+     * 2026: HTTP 200, no rows, logged_in=0), which left every
+     * channel-only shelf missing signed-out; youtube.com answers
+     * the guest browse with the uploads. Anonymous like
+     * [webSearch]. Parsing lives with the tab
+     * (VideoYouTubeSearch); this is only the wire call.
+     */
+    suspend fun webBrowse(browseId: String): JsonObject = webPost("browse") {
+        put("browseId", browseId)
+    }
+
     /** One anonymous plain-youtube.com POST as the WEB client. */
     private suspend fun webPost(
         endpoint: String,
