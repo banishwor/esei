@@ -106,7 +106,7 @@ object VideoYouTubeSearch {
 
     /** A whole metadata part stating an age, e.g. `2 weeks ago`. */
     private val PUBLISHED_AGE = Regex(
-        """(?i)^((streamed|premiered)\s+)?\d+\s+""" +
+        """(?i)^((streamed(\s+live)?|premiered)\s+)?\d+\s+""" +
             """(seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+ago$""",
     )
 
