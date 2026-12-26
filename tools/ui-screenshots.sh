@@ -138,8 +138,8 @@ dump() {
 # bottom-most match (bottom-bar tabs); mode "top" is the top-most match
 # whose centre sits above the bottom 15% of the screen, so a card in the
 # page body wins over a same-labelled bottom-bar tab.
-tap_point() {
-    python3 - "$OUT/.dump.xml" "$1" "${2:-bottom}" <<'PY'
+tap_point_in() {
+    python3 - "$1" "$2" "${3:-bottom}" <<'PY'
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -168,6 +168,11 @@ if best is None:
     sys.exit(1)
 print(best[0], best[2])
 PY
+}
+
+
+tap_point() {
+    tap_point_in "$OUT/.dump.xml" "$1" "${2:-bottom}"
 }
 
 tap_label() {
@@ -281,6 +286,66 @@ live_outcome_selftest() {
         LOGIN_REQUIRED*) ;;
         *) failures+=("live outcome selftest: bot-block log misclassified") ;;
     esac
+    rm -rf "$dir"
+}
+
+# Back destination classifier (Lucy, PR #62): absence of "Listen
+# only" is not proof Back returned to the feed — Home, Settings or a
+# blank/error page also lack it. Only a positive Video-feed marker
+# (the default shelf title) passes; watch labels mean still on the
+# watch page, other known page labels mean a wrong destination, and
+# no known label (or an unreadable dump) is blank/unreadable.
+classify_back_destination() {
+    local dump_file="$1" label
+    if tap_point_in "$dump_file" "Listen only" top >/dev/null ||
+        tap_point_in "$dump_file" "Up next" top >/dev/null; then
+        echo "still-watch"
+    elif tap_point_in "$dump_file" "Manipuri songs" top >/dev/null; then
+        echo "feed"
+    else
+        for label in Home Explore Library Search Settings Radio; do
+            if tap_point_in "$dump_file" "$label" >/dev/null; then
+                echo "wrong-page"
+                return
+            fi
+        done
+        echo "blank-or-unreadable"
+    fi
+}
+
+# Mock-dump cases for the classifier, run every walk: feed passes,
+# still-watch / wrong page / blank must not. A classifier that
+# passed a wrong or blank destination would silently reopen Lucy's
+# false-pass.
+back_destination_selftest() {
+    local dir="$OUT/.back-destination-selftest"
+    mkdir -p "$dir"
+    mock_dump() {
+        local file="$1"; shift
+        {
+            printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?><hierarchy>'
+            local y=100 label
+            for label in "$@"; do
+                printf '<node text="%s" content-desc="" bounds="[40,%s][600,%s]" />\n' "$label" "$y" "$((y + 60))"
+                y=$((y + 100))
+            done
+            printf '%s\n' '<node text="Video" content-desc="" bounds="[400,2200][600,2300]" /></hierarchy>'
+        } >"$file"
+    }
+    mock_dump "$dir/feed.xml" "Manipuri songs" "Hindi songs"
+    mock_dump "$dir/still-watch.xml" "Listen only" "Up next"
+    mock_dump "$dir/wrong-page.xml" "Home" "Library"
+    mock_dump "$dir/blank.xml"
+    printf '%s\n' 'not xml' >"$dir/unreadable.xml"
+    local case_name expected
+    for case_name in feed still-watch wrong-page blank unreadable; do
+        case "$case_name" in
+            blank|unreadable) expected="blank-or-unreadable" ;;
+            *) expected="$case_name" ;;
+        esac
+        [ "$(classify_back_destination "$dir/$case_name.xml")" = "$expected" ] ||
+            failures+=("back destination selftest: $case_name misclassified")
+    done
     rm -rf "$dir"
 }
 
@@ -424,9 +489,24 @@ watch_page_shot() {
     # or retrying resolve behind their shots.
     timeout 10 adb shell cmd media_session dispatch stop >/dev/null 2>&1 || true
     timeout 10 adb shell input keyevent 86 >/dev/null 2>&1 || true
-    dump || { failures+=("$1: UI dump failed after Back tap"); recover_after_watch_failure; return; }
-    if tap_point "Listen only" top >/dev/null; then
-        failures+=("$1: Back did not return to Video feed")
+    # Bounded positive-marker wait: pass only when the classifier
+    # sees the Video feed itself, never on mere absence of watch
+    # labels (Lucy false-pass). Transition frames classify as
+    # still-watch/wrong/blank and simply retry within the bound.
+    local destination="blank-or-unreadable" back_try
+    for back_try in $(seq 1 10); do
+        if dump; then
+            destination="$(classify_back_destination "$OUT/.dump.xml")"
+            echo "watch: Back destination try $back_try: $destination"
+            [ "$destination" = "feed" ] && break
+        else
+            destination="blank-or-unreadable"
+            echo "watch: Back destination try $back_try: dump failed"
+        fi
+        sleep 2
+    done
+    if [ "$destination" != "feed" ]; then
+        failures+=("$1: Back did not return to Video feed (destination: $destination)")
         recover_after_watch_failure
     fi
 }
@@ -469,6 +549,7 @@ dismiss_first_run() {
 }
 
 live_outcome_selftest
+back_destination_selftest
 
 launch
 dismiss_first_run
