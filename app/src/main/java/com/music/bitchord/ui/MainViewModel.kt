@@ -2101,9 +2101,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Channel tap on the watch page: fold the shelf away if this
-     * channel's is already up, otherwise fetch it — one Videos
-     * search for the channel's name, kept to that channel's own
-     * uploads by [VideoFeed.sameChannelShelf]. A failed search is an
+     * channel's is already up, otherwise fetch it — one plain
+     * youtube.com search for the channel's name (Bani, 26 Dec 2026:
+     * like Video search/defaults, never the YT Music Videos filter,
+     * which buries non-music uploads and rows may state no
+     * views/age), kept to that channel's own uploads by
+     * [VideoFeed.sameChannelShelf]. A failed search is an
      * empty shelf, not an error page over a playing video. The
      * previous fetch is cancelled, so a slow answer for a channel
      * already left can never land under the new one.
@@ -2121,7 +2124,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         channelShelfJob = viewModelScope.launch {
             val songs = VideoFeed.sameChannelShelf(
                 artist = artist,
-                results = videoSearch(channel),
+                results = VideoYouTubeSearch.search(channel).getOrNull().orEmpty(),
                 currentVideoId = currentVideoId,
             )
             // Only the fetch still wanted may land: a toggle-off or a
@@ -2171,13 +2174,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         videoSearchJob?.cancel()
         _videoSearch.value = null
     }
-
-    /** One seed search's video rows; a failure is an empty shelf, not a dead feed. */
-    private suspend fun videoSearch(query: String): List<Song> =
-        YtMusicRepository.search(query, SearchFilter.VIDEOS).getOrNull()
-            ?.filterIsInstance<SearchResult.Track>()
-            ?.map { it.song }
-            .orEmpty()
 
     /**
      * Category buttons do not carry thumbnails themselves. Resolve a small
