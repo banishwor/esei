@@ -357,13 +357,36 @@ watch_page_shot() {
     sleep 3
     timeout 10 adb shell cmd media_session dispatch pause >/dev/null 2>&1 || true
     timeout 10 adb shell input keyevent 127 >/dev/null 2>&1 || true
-    local ui_ok="" waited=0
-    for try in $(seq 1 8); do
-        if dump && tap_point "Up next" top >/dev/null &&
-            tap_point "Listen only" top >/dev/null &&
-            tap_point "Back" top >/dev/null; then
-            ui_ok=1
-            break
+    # Cold entry can take a while to populate Up next (PR #62 first
+    # run: UI missing at ~35s, watch page fully present in the shot
+    # taken right after; font130 re-entry was present in ~7s), so
+    # poll generously and log which labels are missing each try.
+    # If Up next + Back stand but Listen only has scrolled under the
+    # player, one downward swipe reveals the title block.
+    local ui_ok="" waited=0 swiped=""
+    for try in $(seq 1 16); do
+        if dump; then
+            local missing=""
+            tap_point "Up next" top >/dev/null || missing="$missing Up-next"
+            tap_point "Listen only" top >/dev/null || missing="$missing Listen-only"
+            tap_point "Back" top >/dev/null || missing="$missing Back"
+            if [ -z "$missing" ]; then
+                ui_ok=1
+                break
+            fi
+            echo "watch: UI try $try missing:$missing"
+            if [ "$missing" = " Listen-only" ] && [ -z "$swiped" ]; then
+                swiped=1
+                local size w h
+                size="$(timeout 5 adb shell wm size 2>/dev/null | tr -d '\r' | grep -oE '[0-9]+x[0-9]+' | tail -1)"
+                w="${size%x*}"; h="${size#*x}"
+                if [ -n "$w" ] && [ -n "$h" ]; then
+                    timeout 10 adb shell input swipe $((w / 2)) $((h * 55 / 100)) $((w / 2)) $((h * 85 / 100)) 300 >/dev/null 2>&1 || true
+                    sleep 2
+                fi
+            fi
+        else
+            echo "watch: UI try $try dump failed"
         fi
         if [ "$(timeout 5 adb get-state 2>/dev/null)" != "device" ]; then
             break
