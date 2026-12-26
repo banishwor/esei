@@ -26,9 +26,9 @@
     <string name="radio">Radio</string>
     <string name="video">Video</string>
     <string name="video_shelf_most_searched">Most searched</string>
-    <string name="video_shelf_new_manipuri">New Manipuri songs</string>
-    <string name="video_shelf_new_hindi">New Hindi songs</string>
-    <string name="video_shelf_new_english">New English songs</string>
+    <string name="video_shelf_new_manipuri">Manipuri songs</string>
+    <string name="video_shelf_new_hindi">Hindi songs</string>
+    <string name="video_shelf_new_english">English songs</string>
     <string name="video_shelf_subscriptions">From your subscriptions</string>
     <string name="more_from_channel">More from %1$s</string>
     <string name="home">Home</string>

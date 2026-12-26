@@ -2064,15 +2064,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val shelves = VideoFeed.assemble(
             mostSearched = mostSearched,
             recent = recent,
-            defaults = defaults,
+            // Interim: seed-search rows wrapped as one list until
+            // the channel-uploads fetch feeds per-channel lists.
+            manipuriChannels = listOf(defaults),
             mostSearchedTitle = text(R.string.video_shelf_most_searched),
             recentTitle = text(R.string.shelf_listen_again),
             defaultTitle = text(R.string.video_shelf_new_manipuri),
             subscriptions = subscriptions,
             subscriptionsTitle = text(R.string.video_shelf_subscriptions),
-            hindiDefaults = hindiDefaults,
+            hindiChannels = listOf(hindiDefaults),
             hindiTitle = text(R.string.video_shelf_new_hindi),
-            englishDefaults = englishDefaults,
+            englishChannels = listOf(englishDefaults),
             englishTitle = text(R.string.video_shelf_new_english),
         )
         // A switch or sign-out while this was in flight has already

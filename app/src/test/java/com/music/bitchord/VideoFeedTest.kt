@@ -54,10 +54,10 @@ class VideoFeedTest {
         recent: List<Song> = emptyList(),
         defaults: List<Song> = emptyList(),
     ) = VideoFeed.assemble(
-        mostSearched, recent, defaults,
+        mostSearched, recent, listOf(defaults),
         mostSearchedTitle = "Most searched",
         recentTitle = "Listen again",
-        defaultTitle = "New Manipuri songs",
+        defaultTitle = "Manipuri songs",
     )
 
     @Test
@@ -68,7 +68,7 @@ class VideoFeedTest {
             defaults = listOf(song("c")),
         )
         assertEquals(
-            listOf("Most searched", "Listen again", "New Manipuri songs"),
+            listOf("Most searched", "Listen again", "Manipuri songs"),
             shelves.map { it.title },
         )
         assertTrue(shelves.all { it.layout == ShelfLayout.VIDEO })
@@ -81,7 +81,7 @@ class VideoFeedTest {
             recent = listOf(song("shared")),
             defaults = listOf(song("shared"), song("fresh")),
         )
-        assertEquals(listOf("Most searched", "New Manipuri songs"), shelves.map { it.title })
+        assertEquals(listOf("Most searched", "Manipuri songs"), shelves.map { it.title })
         assertEquals(listOf("fresh"), shelves[1].items.map { it.videoId })
     }
 
@@ -189,7 +189,7 @@ class VideoFeedTest {
             recent = listOf(song("old-play", isVideo = false, duration = null)),
             defaults = listOf(song("fresh")),
         )
-        assertEquals(listOf("New Manipuri songs"), shelves.map { it.title })
+        assertEquals(listOf("Manipuri songs"), shelves.map { it.title })
     }
 
     @Test
@@ -394,21 +394,21 @@ class VideoFeedTest {
             mostSearched, recent, listOf(song("manipuri")),
             mostSearchedTitle = "Most searched",
             recentTitle = "Listen again",
-            defaultTitle = "New Manipuri songs",
+            defaultTitle = "Manipuri songs",
             subscriptions = listOf(listOf(song("sub1"))),
             subscriptionsTitle = "From your subscriptions",
-            hindiDefaults = listOf(song("hindi")),
-            hindiTitle = "New Hindi songs",
-            englishDefaults = listOf(song("english")),
-            englishTitle = "New English songs",
+            hindiChannels = listOf(listOf(song("hindi"))),
+            hindiTitle = "Hindi songs",
+            englishChannels = listOf(listOf(song("english"))),
+            englishTitle = "English songs",
         ).map { it.title }
 
         // Fresh install: Manipuri first among defaults, Hindi and
         // English fill below it, subscriptions above every default.
         assertEquals(
             listOf(
-                "From your subscriptions", "New Manipuri songs",
-                "New Hindi songs", "New English songs",
+                "From your subscriptions", "Manipuri songs",
+                "Hindi songs", "English songs",
             ),
             full(emptyList(), emptyList()),
         )
@@ -417,7 +417,7 @@ class VideoFeedTest {
         val grown = (1..10).map { entity("p$it") }
         assertEquals(
             listOf(
-                "Most searched", "From your subscriptions", "New Manipuri songs",
+                "Most searched", "From your subscriptions", "Manipuri songs",
             ),
             full(grown, emptyList()),
         )
@@ -445,5 +445,75 @@ class VideoFeedTest {
         // long upload stands (no ten-minute cap on chosen
         // channels), the Short and the audio-only row drop.
         assertEquals(listOf("a1", "b1", "a2"), songs.map { it.videoId })
+    }
+
+    @Test
+    fun channelSeededSongsRoundRobinWithDefaultRulesPerChannel() {
+        val songs = VideoFeed.channelSeededSongs(
+            listOf(
+                listOf(
+                    song("a-short", duration = "0:45"),
+                    song("a1"),
+                    song("a2", duration = "10:01"),
+                    song("a3"),
+                ),
+                listOf(song("b1", duration = null), song("b2")),
+                listOf(song("c1"), song("a1")),
+            ),
+        )
+        // Rank order across channels; each channel's Short,
+        // over-cap and missing-duration rows drop before ranking,
+        // so the channel contributes its newest song, and a repeat
+        // across channels keeps its first copy. No channel floods.
+        assertEquals(listOf("a1", "b2", "c1", "a3"), songs.map { it.videoId })
+    }
+
+    @Test
+    fun channelSeededSongsCapAtTwenty() {
+        val channels = (1..3).map { c -> (1..10).map { song("c$c-$it") } }
+        val songs = VideoFeed.channelSeededSongs(channels)
+        assertEquals(20, songs.size)
+        // First ranks of every channel stand before later ranks.
+        assertEquals(
+            listOf("c1-1", "c2-1", "c3-1", "c1-2", "c2-2", "c3-2"),
+            songs.take(6).map { it.videoId },
+        )
+    }
+
+    @Test
+    fun manipuriExtrasDedupeNextAndChannelCardsBackfill() {
+        val channels = listOf((1..20).map { song("m$it") })
+        val extras = listOf(
+            song("m1"), // already a channel card: skip to next
+            song("extra1"),
+            song("long-extra", duration = "45:00"),
+            song("extra2"),
+            song("extra3"),
+        )
+        val songs = VideoFeed.manipuriSongs(channels, extras)
+        assertEquals(20, songs.size)
+        assertEquals((1..18).map { "m$it" } + listOf("extra1", "extra2"), songs.map { it.videoId })
+        // No extras standing: channel cards fill the whole shelf.
+        assertEquals(
+            (1..20).map { "m$it" },
+            VideoFeed.manipuriSongs(channels, emptyList()).map { it.videoId },
+        )
+        // One extra: one channel card backfills behind it.
+        assertEquals(
+            (1..18).map { "m$it" } + listOf("extra1", "m19"),
+            VideoFeed.manipuriSongs(channels, listOf(song("extra1"))).map { it.videoId },
+        )
+    }
+
+    @Test
+    fun defaultChannelListsAreVerifiedShape() {
+        assertEquals(19, VideoFeed.MANIPURI_CHANNELS.size)
+        assertEquals(19, VideoFeed.HINDI_CHANNELS.size)
+        assertEquals(26, VideoFeed.ENGLISH_CHANNELS.size)
+        val all = VideoFeed.MANIPURI_CHANNELS + VideoFeed.HINDI_CHANNELS +
+            VideoFeed.ENGLISH_CHANNELS
+        assertEquals(64, all.map { it.channelId }.distinct().size)
+        assertTrue(all.all { it.channelId.matches(Regex("UC[A-Za-z0-9_-]{22}")) })
+        assertTrue(all.all { it.name.isNotBlank() })
     }
 }

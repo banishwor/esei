@@ -25,9 +25,9 @@
     <string name="radio">電台</string>
     <string name="video">影片</string>
     <string name="video_shelf_most_searched">搜尋最多</string>
-    <string name="video_shelf_new_manipuri">最新曼尼普爾歌曲</string>
-    <string name="video_shelf_new_hindi">New Hindi songs</string>
-    <string name="video_shelf_new_english">New English songs</string>
+    <string name="video_shelf_new_manipuri">曼尼普爾歌曲</string>
+    <string name="video_shelf_new_hindi">Hindi songs</string>
+    <string name="video_shelf_new_english">English songs</string>
     <string name="video_shelf_subscriptions">From your subscriptions</string>
     <string name="more_from_channel">來自 %1$s 的更多影片</string>
     <string name="home">首頁</string>

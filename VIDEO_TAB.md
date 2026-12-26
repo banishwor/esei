@@ -40,15 +40,96 @@ time of writing).
    signed-in only; not strict cross-channel newest-first — the model
    has no per-video dates to sort by, so a channel's newest ranks
    first within its own row only) →
-   New Manipuri songs → New Hindi songs → New English songs.
+   Manipuri songs → Hindi songs → English songs.
    Hindi/English defaults are fill-only: they show while personal
    shelves are thin and drop away as personal shelves grow. Manipuri
    default stays longest and always comes before Hindi/English.
-6. **Default shelf filters (all three languages):** Videos only,
-   uploaded within the last month, longer than 1 minute and at most
-   10 minutes, no Shorts/compilations, up to 20 cards, backup seed
-   query if the first answer is thin. Seeds: "Manipur Song" /
-   "Manipuri song" backup; Hindi/English seeds must be quality-tested.
+   Titles carry no "New": channel shelves are rank order, not a
+   proven newest-first across channels.
+6. **Default shelves are channel-seeded, official channels only**
+   (Bani, 25–26 Dec 2026; search-seeded defaults rejected — unofficial
+   and spam uploads). Each shelf merges its channels' uploads
+   round-robin by per-channel rank, up to 20 cards. Filters, applied
+   per channel before ranking: stated length over 1 minute and at
+   most 10 minutes; missing duration drops (Shorts/compilation guard
+   cannot be verified without it); no last-month window (uploads
+   carry no date in the model). Manipuri alone also takes up to 2
+   extras from a plain-YouTube "Manipur Song" search under its
+   channel cards, deduped against them (dedupe-next); Hindi/English
+   are channel-only, no search. Implement first, list told,
+   add/remove later — the told list (64 channels, every id
+   name-checked against the channel's own feed before landing;
+   H360 excluded, no verified id, never guess one):
+
+   Manipuri (19):
+   - MAMI TAIBANG — `UCVzMjM4S_VyeUm2XqVvhGpQ`
+   - SANDON RECORDS — `UCCOvRxshdh4YxUIwr8bjZEA`
+   - Laishram Pictures — `UCGsoLLKeuaLegVfIsCxN_4g`
+   - The BR Entertainment — `UCHjBmLoPsVECWk2M2fKzvBg`
+   - YOUNG FILM PRODUCTION — `UCeqeLHhKI-23HzVGom4nAjA`
+   - Sirius Films — `UCeP7LzT_PM6aei0yv-shh2w`
+   - Epom Studios — `UC8CrSfF0Mo12swboUt4s-PQ`
+   - Epom Media — `UCnP_0WRETLkxfZhepPTQbBw`
+   - MFDC-Mobile Film Distribution Center — `UCSkJZcU5TP_tXDVrruAZy_Q`
+   - THOUNA — `UC8YoUNQa5Vb1hbwHouJjsww`
+   - GBDA Production House — `UCGIdc7YbUZawWFty2ElfUKQ`
+   - Lanchenbi Leima — `UCDPZsr_9lTT7A5XmLavA1Aw`
+   - KOHENSOME COLLECTION — `UCFMn7O4Ur_JZMepslngswAw`
+   - Pushparani Huidrom — `UCuTbukc2DD90JLItnaSqVHA`
+   - AJ Maisnam — `UC_9Xswmy4DVul27gYyGkK2g`
+   - KHUMAN SALAI FILM PRODUCTION — `UC7q75Y60fsq4IsceCDtasQA`
+   - LIKLAM FILM PRODUCTION — `UC2fJdqYAIhfQOi0IMctLDKg`
+   - KR FILMS PRODUCTION — `UCAidrfS4wsWgDV_msVe_D7g`
+   - Arbin Soibam — `UCXB84azuy16CWqJroyTztfA`
+
+   Hindi (19):
+   - T-Series — `UCq-Fj5jknLsUf-MWSy4_brA`
+   - Zee Music Company — `UCFFbwnve3yF62-tVXkTyHqg`
+   - Sony Music India — `UC56gTxNs4f9xZ7Pa2i5xNzg`
+   - Saregama Music — `UC_A7K2dXFsTMAciGmnNxy-Q`
+   - Tips Official — `UCJrDMFOdv1I2k8n9oK_V21w`
+   - Ishtar Music — `UCWi_65E_L8tQZ34C6wVAlpQ`
+   - YRF — `UCbTLwN10NoCU4WDzLf1JMOA`
+   - Dharma Productions — `UCKQKIY2YlI4L5QVg7hhfjrQ`
+   - Warner Music India — `UC507uEmHkM4ZRoEYswIqMFQ`
+   - Universal Music India — `UCye6Oz0mg46S362LwARGVcA`
+   - Times Music — `UCo07fumrTn1w4AxcU4j_uDw`
+   - Speed Records — `UCOsyDsO5tIt-VZ1iwjdQmew`
+   - White Hill Music — `UCxQRUQmsAHA5GMAI4nddx_w`
+   - Desi Music Factory — `UCLtNvbkqea8wN_kGtfgx_Mw`
+   - Shemaroo Filmi Gaane — `UCP6uH_XlsxrXwZQ4DlqbqPg`
+   - Ultra Bollywood — `UCmL1WlDI8UkXDXCXcBQN9CA`
+   - Goldmines Gaane Sune Ansune — `UCtW7qWjpCZ8zps-Cf2NF26w`
+   - Rajshri — `UCEKWXRsfUHkan-D_ljU8Asw`
+   - Eros Universe — `UCX52tYZiEh_mHoFja3Veciw`
+
+   English (26):
+   - Taylor Swift — `UCqECaJ8Gagnn7YCbPEzWH6g`
+   - Ed Sheeran — `UC0C-w0YjGpqDXGB8IHb662A`
+   - Billie Eilish — `UCiGm_E4ZwYSHV3bcW1pnSeQ`
+   - Ariana Grande — `UC9CoOnJkIBMdeijd9qYoT_g`
+   - The Weeknd — `UC0WP5P-ufpRfjbNrmOWwLBQ`
+   - Dua Lipa — `UC-J-KZfRV8c13fOCkhXdLiQ`
+   - Bruno Mars — `UCoUM-UJ7rirJYP8CQ0EIaHA`
+   - Justin Bieber — `UCIwFjwMjI0y7PDBVEO9-bkQ`
+   - EminemMusic — `UCfM3zsQsOnfWNUppiycmBuw`
+   - Adele — `UCsRM0YB_dabtEPGPTKo-gcw`
+   - Coldplay — `UCDPM_n1atn2ijUwHd0NNRQw`
+   - ImagineDragons — `UCT9zcQNlyht7fRlcjmflRSA`
+   - Maroon 5 — `UCBVjMGOIkavEAhyqpxJ73Dw`
+   - Shawn Mendes — `UCAvCL8hyXjSUHKEGuUPr1BA`
+   - Selena Gomez — `UCPNxhDvTcytIdvwXWAm43cA`
+   - Camila Cabello — `UCio_FVgKVgqcHrRiXDpnqbw`
+   - Post Malone — `UCeLHszkByNZtPKcaVXOCOQQ`
+   - Drake — `UCByOQJjav0CUDwxCk-jVNRQ`
+   - Rihanna — `UCcgqSM4YEo5vVQpqwN-MaNw`
+   - Beyoncé — `UCuHzBCaKmtaLcRAOoazhCPA`
+   - Lady Gaga — `UCNL1ZadSjHpjm4q9j2sVtOA`
+   - Katy Perry — `UCYvmuw-JtVrTZQ-7Y4kd63Q`
+   - OneRepublic — `UCi4EDAgjULwwNBHOg1aaCig`
+   - Charlie Puth — `UCwppdrjsBPAZg5_cUwQjfMQ`
+   - Alan Walker — `UCJrOtniJ0-NWz37R30urifQ`
+   - Marshmello — `UCEdvpU2pFRCVqU6yIPyTpMQ`
 7. **Watch page:** pinned player, title, Listen only, like / download
    (audio) / playlist / share, Up next with YouTube-style autoplay even
    if music AutoPlay is off. Picture continues after leaving the watch
@@ -166,7 +247,7 @@ Scope: owned files + hooks listed above. Check, in priority order:
    the only route (no MediaStore/plaintext).
 3. Presentation: place decides style; global Audio/Video setting never
    flipped by watching; mini-player tap returns to watch page.
-4. Feed: shelf order, default filters (last month, 1–10 min), fill-only
+4. Feed: shelf order, channel-seeded defaults (official channels only, round-robin rank, 1–10 min stated, Manipuri +≤2 deduped search extras, Hindi/English channel-only), fill-only
    Hindi/English, subscriptions signed-in only, dedupe across shelves,
    loading spinner visible while shelves load. Video search is plain
    YouTube (rule 8) with its guards; main Search stays YT Music and
