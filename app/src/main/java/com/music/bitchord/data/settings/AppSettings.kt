@@ -767,7 +767,12 @@ object AppSettings {
     fun setWatchLatch(value: String) {
         watchLatch.value = value
         if (this::prefs.isInitialized) {
-            prefs.edit().putString(KEY_WATCH_LATCH, value).apply()
+            // commit(), not apply(): this write exists for the kill
+            // that can follow "Listen only" / PiP close in the same
+            // instant, and apply()'s async flush can lose that race.
+            // Safe to block on: one small string, written only when
+            // the latch actually changes (a tap or a track boundary).
+            prefs.edit().putString(KEY_WATCH_LATCH, value).commit()
         }
     }
 
