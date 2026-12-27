@@ -1188,6 +1188,14 @@ class PlaybackService : MediaLibraryService() {
     private val manualUpgradeThrottle = ManualUpgradeThrottle(MANUAL_UPGRADE_COOLDOWN_MS)
     /** The upcoming ids read-ahead was last asked to warm, so an unchanged queue isn't asked again. */
     private var preferredPrefetchRequest: List<String>? = null
+
+    /**
+     * Whether the playing song no longer needs the connection, for the
+     * next-song byte gate. Written on the main thread (the player is
+     * confined there), read by read-ahead's poll on IO.
+     */
+    @Volatile
+    private var currentSongSettled: Boolean = false
     private var autoplaySeed: String? = null
 
     /** Index in the live queue represented by entry zero of the persisted window. */
@@ -8052,6 +8060,7 @@ class PlaybackService : MediaLibraryService() {
         // So whatever read-ahead writes for these can be named in the Cached
         // songs folder; its own requests carry nothing but an id.
         AudioCache.noteSongs(upcomingSongs)
+        updateCurrentSongSettled(player)
         val request = upcomingSongs.map { it.videoId }
         if (request == preferredPrefetchRequest) return
         preferredPrefetchRequest = request
@@ -8067,6 +8076,12 @@ class PlaybackService : MediaLibraryService() {
                         target = TrackMatcher.targetOf(song),
                     )
                 },
+                // Option 2 byte gate, read live on every poll: the next
+                // song's bytes wait until the playing song is local or
+                // downloaded, whole in the playback cache, whole in its
+                // Smart Track Buffer copy, or buffered to its end. Video-
+                // queue rows are ordinary queue rows here, so they are in.
+                currentSettled = { currentSongSettled },
             )
         }
 
@@ -8323,8 +8338,32 @@ class PlaybackService : MediaLibraryService() {
      * [SEEK_SETTLE_MS] since the last seek, so scrubbing toward the end of a
      * track or skipping through a queue never fetches anything ahead.
      */
+    /**
+     * Recomputes [currentSongSettled] from the live player. Main thread
+     * only; ticked from [driveDirectWindow] whether or not Direct Source
+     * Stream is on, so the next-song gate opens the moment the playing
+     * song stops needing the connection.
+     */
+    private fun updateCurrentSongSettled(exoPlayer: ExoPlayer) {
+        val item = exoPlayer.currentMediaItem
+        val uri = item?.localConfiguration?.uri
+        currentSongSettled = when {
+            item == null || uri == null -> false
+            uri.scheme == "file" || uri.scheme == "content" ||
+                uri.scheme == "smb" -> true
+            Downloads.verifiedSavedUri(item.mediaId) != null -> true
+            SmartTrackBuffer.hasCopy(item.mediaId) -> true
+            AudioCache.isFullyCached(uri) -> true
+            else -> NextSongCacheGate.bufferedToEnd(
+                exoPlayer.duration,
+                exoPlayer.bufferedPosition,
+            )
+        }
+    }
+
     private fun driveDirectWindow() {
         val exoPlayer = player ?: return
+        updateCurrentSongSettled(exoPlayer)
         checkSubstituteLength(exoPlayer)
         val audible = buildSet {
             exoPlayer.currentMediaItem?.mediaId?.let(::add)

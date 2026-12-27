@@ -169,14 +169,13 @@ object AudioCache {
     private const val RENDITION_KEYS_TTL_MS = 5_000L
 
     /**
-     * Grace period before reading ahead. The seconds just after a track starts
-     * are when the player is filling its own buffer and the listener is waiting
-     * on sound; read-ahead competing for bandwidth there would trade the gap
-     * between songs for a gap at the start of one. It also collapses a burst of
-     * skips into a single fetch of wherever the listener lands, and leaves the
-     * player's opening burst holding the cache entry alone — see [fetchWhole].
+     * How often the next-song byte gate re-checks whether the current song
+     * has settled. The gate itself — not a fixed grace delay — is what keeps
+     * read-ahead from competing with the playing song's opening burst: bytes
+     * wait for the current song to be local, cached, smart-copied or buffered
+     * to its end, however long that takes. See [NextSongCacheGate].
      */
-    private const val PREFETCH_DELAY_MS = 8_000L
+    private const val NEXT_SONG_GATE_POLL_MS = 1_000L
 
     /** How long to leave the player alone with an entry before trying again. */
     private const val RETRY_DELAY_MS = 5_000L
@@ -1424,7 +1423,10 @@ object AudioCache {
      * is left alone, and a different one replaces it outright, since on a run
      * of skips only wherever the listener actually lands is worth chasing.
      */
-    fun prefetchQueue(upcoming: List<Upcoming>) {
+    fun prefetchQueue(
+        upcoming: List<Upcoming>,
+        currentSettled: () -> Boolean = { true },
+    ) {
         val mediaIds = upcoming.map { it.mediaId }
         if (mediaIds == pendingQueue) return
         android.util.Log.d("BCFetchDebug", "prefetchQueue: head ${pendingQueue.firstOrNull()} -> ${mediaIds.firstOrNull()}")
@@ -1510,19 +1512,56 @@ object AudioCache {
                 val cacheBytes = (!substitutable || warmed != null) && !pinnedToYouTube
                 if (cacheBytes) {
                     launch(TrackLog.about(next)) {
-                        delay(PREFETCH_DELAY_MS)
+                        // Option 2: the next song was prepared above (stream
+                        // resolved/pinned early), but its bytes wait until
+                        // the playing song no longer needs the connection —
+                        // local, whole in cache, whole in its smart copy, or
+                        // buffered to its end, and its smart copy not still
+                        // filling. Polled, not one fixed delay: a copy that
+                        // finishes at 40s releases the next song at 40s,
+                        // where the old single check after the head preload
+                        // simply never fetched the rest. Whole next song
+                        // even on metered data, one song only; caching it
+                        // counts as neither listening nor auto-save.
+                        while (pendingQueue.firstOrNull() == next) {
+                            val decision = NextSongCacheGate.decide(
+                                NextSongCacheGate.Inputs(
+                                    // The service collapses local / fully
+                                    // cached / smart-copy-complete / buffered-
+                                    // to-end into this one answer; it alone
+                                    // can see the player.
+                                    currentLocal = runCatching { currentSettled() }
+                                        .getOrDefault(false),
+                                    currentFullyCached = false,
+                                    currentSmartCopyComplete = false,
+                                    currentBufferedToEnd = false,
+                                    currentSmartBufferHolding =
+                                        SmartTrackBuffer.holdsBandwidthForCurrentTrack(),
+                                    nextAlreadyWhole = isFullyCached(
+                                        Uri.parse("bitchord://watch?v=$next"),
+                                    ),
+                                    metered = AppSettings.meteredConnection.value == true,
+                                ),
+                            )
+                            when (decision) {
+                                NextSongCacheGate.Decision.SKIP_ALREADY_WHOLE -> return@launch
+                                NextSongCacheGate.Decision.FETCH_WHOLE -> break
+                                NextSongCacheGate.Decision.PREPARE_ONLY ->
+                                    delay(NEXT_SONG_GATE_POLL_MS)
+                            }
+                        }
+                        if (pendingQueue.firstOrNull() != next) return@launch
                         fetch(next, 0, PRELOAD_BYTES)
-                        // The playing track's own copy goes first while it is
-                        // still filling: that is the one that has to survive a
-                        // dropped connection, and two full-track downloads
-                        // would split the connection between them. The next
-                        // track still gets its head preload above.
-                        if (!SmartTrackBuffer.holdsBandwidthForCurrentTrack()) fetchWhole(next)
+                        fetchWhole(next)
                     }
                 }
                 launch {
-                    delay(PREFETCH_DELAY_MS)
-                    for (id in videoIds.take(QUEUE_LOOKAHEAD + 1).let { if (cacheBytes) it.drop(1) else it }) {
+                    // Prepare early: resolving costs round trips, not stream
+                    // bytes, so it no longer waits out the prefetch delay —
+                    // including the next track itself, whose bytes are gated
+                    // above but whose stream should already be warm when the
+                    // gate opens or the transition arrives.
+                    for (id in videoIds.take(QUEUE_LOOKAHEAD + 1)) {
                         // A track already pinned to another source has no use
                         // for a YouTube URL: nothing will ask for one, and
                         // minting it spends a client walk to fill a cache entry
