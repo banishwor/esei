@@ -240,7 +240,7 @@
     <string name="lock_screen_player_permission">एक्सेस की अनुमति दें</string>
     <string name="lock_screen_player_permission_subtitle">स्क्रीन बंद होने पर दिखने के लिए \"दूसरे ऐप्लिकेशन के ऊपर दिखाएं\" की ज़रूरत है</string>
     <string name="lock_screen_flashlight">फ़्लैशलाइट</string>
-    <string name="lock_screen_open_app">BitChord खोलें</string>
+    <string name="lock_screen_open_app">Esei खोलें</string>
     <string name="lock_screen">लॉक स्क्रीन</string>
     <string name="lock_screen_footer">प्लेयर आपके फ़ोन की अपनी लॉक स्क्रीन की जगह नहीं लेता, उसके ऊपर दिखता है, इसलिए आपका PIN, पैटर्न और फ़िंगरप्रिंट फ़ोन को सुरक्षित रखते रहते हैं। उस तक पहुंचने के लिए ऊपर स्वाइप करें या वापस दबाएं।</string>
     <string name="lock_screen_when_paused">रुकने पर भी दिखाएं</string>
@@ -253,7 +253,7 @@
     <string name="lock_screen_animated_artwork_subtitle">लॉक स्क्रीन पर Canvas और मोशन कवर चलाता है। Spotify Canvas पूरी स्क्रीन भर देता है</string>
     <string name="lock_screen_tall_artwork">लंबा आर्टवर्क</string>
     <string name="lock_screen_tall_artwork_subtitle">स्थिर कवर को वर्गाकार की जगह लंबे 3:4 फ़्रेम में काटता है</string>
-    <string name="lock_screen_quick_actions">फ़्लैशलाइट और BitChord बटन</string>
+    <string name="lock_screen_quick_actions">फ़्लैशलाइट और Esei बटन</string>
     <string name="lock_screen_quick_actions_subtitle">प्लेयर के नीचे के दो गोल बटन: फ़्लैशलाइट, और एक जो अनलॉक करके ऐप खोलता है</string>
     <string name="lock_screen_keep_awake">स्क्रीन चालू रखें</string>
     <string name="lock_screen_keep_awake_subtitle">प्लेयर दिखने के दौरान स्क्रीन को बंद होने से रोकता है। ज़्यादा बैटरी इस्तेमाल करता है</string>
@@ -387,6 +387,7 @@
     <string name="downloaded_playlist_empty">इस प्लेलिस्ट का कुछ भी इस डिवाइस पर मौजूद नहीं है</string>
     <string name="no_local_audio_found">इस डिवाइस पर कोई ऑडियो फ़ाइल नहीं मिली</string>
     <string name="no_internet_connection">इंटरनेट कनेक्शन नहीं है</string>
+    <string name="video_connection_failed">Connection failed. Check your internet and try again.</string>
     <string name="youtube_request_rejected">YouTube Music ने अनुरोध अस्वीकार कर दिया। फिर से साइन इन करने की कोशिश करें।</string>
     <string name="something_went_wrong">कुछ गड़बड़ हो गई</string>
     <string name="unknown_artist">अज्ञात कलाकार</string>
@@ -1855,11 +1856,11 @@
     <string name="video_tab">Video tab</string>
     <string name="video_tab_subtitle">Off brings back the classic Radio tab and hides Video</string>
     <string name="video_guide_title">Watch videos in Esei?</string>
-    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now — turn it on in Settings whenever you like.</string>
+    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now. Turning it on replaces the Radio tab — Radio stays as a card in Explore. Show me walks you to the switch; Skip and we will not ask again.</string>
     <string name="video_guide_show_me">Show me</string>
     <string name="video_guide_skip">Skip</string>
     <string name="video_guide_settings_hint">Turn the Video tab switch on once to continue. You can turn it off right after — the final choice is yours.</string>
-    <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on — Show me points at the switch that controls it.</string>
+    <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on, so Video has replaced the Radio tab — Radio stays as a card in Explore. Show me walks you to the switch that controls it; Skip and we will not ask again.</string>
     <string name="video_guide_settings_hint_already_on">Your Video tab is already on. Toggle this switch once to continue — you can set it back right after, the final choice is yours.</string>
     <string name="video_guide_replay">Replay Video guide</string>
     <string name="video_guide_replay_subtitle">Show the Video tab guide again on Home</string>

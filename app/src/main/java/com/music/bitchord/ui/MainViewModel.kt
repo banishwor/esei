@@ -2092,8 +2092,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // invalidated the feed and asked for the new identity's;
         // this answer is for someone who is no longer here.
         if (!videoIdentity.accepts(generation, identity, videoIdentityKey())) return
+        // No shelves at all means every network source came back
+        // empty — in practice the connection failed. Say so; the
+        // old Explore wording left offline indistinguishable from
+        // an empty feed (RC must-fix, 27 Dec 2026).
         _video.value = if (shelves.isEmpty()) {
-            UiState.Error(text(R.string.nothing_to_explore))
+            UiState.Error(text(R.string.video_connection_failed))
         } else {
             UiState.Success(shelves)
         }

@@ -250,7 +250,7 @@
     <string name="lock_screen_player_permission">Разрешить доступ</string>
     <string name="lock_screen_player_permission_subtitle">Нужно разрешение «Поверх других приложений», чтобы плеер появлялся, когда экран гаснет</string>
     <string name="lock_screen_flashlight">Фонарик</string>
-    <string name="lock_screen_open_app">Открыть BitChord</string>
+    <string name="lock_screen_open_app">Открыть Esei</string>
     <string name="lock_screen">Экран блокировки</string>
     <string name="lock_screen_footer">Плеер показывается поверх экрана блокировки телефона, а не заменяет его, поэтому PIN-код, графический ключ и отпечаток пальца по-прежнему защищают телефон. Проведите вверх или нажмите «Назад», чтобы перейти к нему.</string>
     <string name="lock_screen_when_paused">Показывать на паузе</string>
@@ -263,7 +263,7 @@
     <string name="lock_screen_animated_artwork_subtitle">Воспроизводит Canvas и анимированные обложки на экране блокировки. Spotify Canvas занимает весь экран</string>
     <string name="lock_screen_tall_artwork">Высокая обложка</string>
     <string name="lock_screen_tall_artwork_subtitle">Обрезает статичные обложки до высокого кадра 3:4 вместо квадрата</string>
-    <string name="lock_screen_quick_actions">Кнопки фонарика и BitChord</string>
+    <string name="lock_screen_quick_actions">Кнопки фонарика и Esei</string>
     <string name="lock_screen_quick_actions_subtitle">Две круглые кнопки под плеером: фонарик и кнопка, которая разблокирует телефон и открывает приложение</string>
     <string name="lock_screen_keep_awake">Не выключать экран</string>
     <string name="lock_screen_keep_awake_subtitle">Экран не гаснет, пока показан плеер. Расходует больше заряда</string>
@@ -397,6 +397,7 @@
     <string name="downloaded_playlist_empty">На этом устройстве не осталось ничего из этого плейлиста</string>
     <string name="no_local_audio_found">На этом устройстве не найдено аудиофайлов</string>
     <string name="no_internet_connection">Нет подключения к интернету</string>
+    <string name="video_connection_failed">Connection failed. Check your internet and try again.</string>
     <string name="youtube_request_rejected">YouTube Music отклонил запрос. Попробуйте войти снова.</string>
     <string name="something_went_wrong">Что-то пошло не так</string>
     <string name="unknown_artist">Неизвестный исполнитель</string>
@@ -1899,11 +1900,11 @@
     <string name="video_tab">Video tab</string>
     <string name="video_tab_subtitle">Off brings back the classic Radio tab and hides Video</string>
     <string name="video_guide_title">Watch videos in Esei?</string>
-    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now — turn it on in Settings whenever you like.</string>
+    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now. Turning it on replaces the Radio tab — Radio stays as a card in Explore. Show me walks you to the switch; Skip and we will not ask again.</string>
     <string name="video_guide_show_me">Show me</string>
     <string name="video_guide_skip">Skip</string>
     <string name="video_guide_settings_hint">Turn the Video tab switch on once to continue. You can turn it off right after — the final choice is yours.</string>
-    <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on — Show me points at the switch that controls it.</string>
+    <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on, so Video has replaced the Radio tab — Radio stays as a card in Explore. Show me walks you to the switch that controls it; Skip and we will not ask again.</string>
     <string name="video_guide_settings_hint_already_on">Your Video tab is already on. Toggle this switch once to continue — you can set it back right after, the final choice is yours.</string>
     <string name="video_guide_replay">Replay Video guide</string>
     <string name="video_guide_replay_subtitle">Show the Video tab guide again on Home</string>

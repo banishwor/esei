@@ -284,7 +284,7 @@
     <string name="lock_screen_player_permission">Cho phép truy cập</string>
     <string name="lock_screen_player_permission_subtitle">Cần quyền \"Hiển thị trên các ứng dụng khác\" để xuất hiện khi màn hình tắt</string>
     <string name="lock_screen_flashlight">Đèn pin</string>
-    <string name="lock_screen_open_app">Mở BitChord</string>
+    <string name="lock_screen_open_app">Mở Esei</string>
     <string name="lock_screen">Màn hình khóa</string>
     <string name="lock_screen_footer">Trình phát hiển thị bên trên màn hình khóa của điện thoại chứ không thay thế nó, nên mã PIN, hình mở khóa và vân tay vẫn bảo vệ điện thoại của bạn. Vuốt lên hoặc nhấn Quay lại để về màn hình khóa.</string>
     <string name="lock_screen_when_paused">Hiển thị khi tạm dừng</string>
@@ -297,7 +297,7 @@
     <string name="lock_screen_animated_artwork_subtitle">Phát Canvas và ảnh bìa chuyển động trên màn hình khóa. Spotify Canvas phủ kín màn hình</string>
     <string name="lock_screen_tall_artwork">Ảnh bìa dọc</string>
     <string name="lock_screen_tall_artwork_subtitle">Cắt ảnh bìa tĩnh thành khung dọc 3:4 thay vì hình vuông</string>
-    <string name="lock_screen_quick_actions">Nút đèn pin và BitChord</string>
+    <string name="lock_screen_quick_actions">Nút đèn pin và Esei</string>
     <string name="lock_screen_quick_actions_subtitle">Hai nút tròn bên dưới trình phát: đèn pin và nút mở khóa vào ứng dụng</string>
     <string name="lock_screen_keep_awake">Giữ màn hình luôn bật</string>
     <string name="lock_screen_keep_awake_subtitle">Ngăn màn hình tắt khi trình phát đang hiển thị. Tốn pin hơn</string>
@@ -436,6 +436,7 @@
     <string name="downloaded_playlist_empty">Không còn nội dung nào từ danh sách phát này trên thiết bị</string>
     <string name="no_local_audio_found">Không tìm thấy tệp âm thanh nào trên thiết bị</string>
     <string name="no_internet_connection">Không có kết nối internet</string>
+    <string name="video_connection_failed">Connection failed. Check your internet and try again.</string>
     <string name="youtube_request_rejected">YouTube Music đã từ chối yêu cầu. Hãy thử đăng nhập lại.</string>
     <string name="something_went_wrong">Đã xảy ra lỗi</string>
     <string name="unknown_artist">Nghệ sĩ không xác định</string>
@@ -1766,11 +1767,11 @@
     <string name="video_tab">Video tab</string>
     <string name="video_tab_subtitle">Off brings back the classic Radio tab and hides Video</string>
     <string name="video_guide_title">Watch videos in Esei?</string>
-    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now — turn it on in Settings whenever you like.</string>
+    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now. Turning it on replaces the Radio tab — Radio stays as a card in Explore. Show me walks you to the switch; Skip and we will not ask again.</string>
     <string name="video_guide_show_me">Show me</string>
     <string name="video_guide_skip">Skip</string>
     <string name="video_guide_settings_hint">Turn the Video tab switch on once to continue. You can turn it off right after — the final choice is yours.</string>
-    <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on — Show me points at the switch that controls it.</string>
+    <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on, so Video has replaced the Radio tab — Radio stays as a card in Explore. Show me walks you to the switch that controls it; Skip and we will not ask again.</string>
     <string name="video_guide_settings_hint_already_on">Your Video tab is already on. Toggle this switch once to continue — you can set it back right after, the final choice is yours.</string>
     <string name="video_guide_replay">Replay Video guide</string>
     <string name="video_guide_replay_subtitle">Show the Video tab guide again on Home</string>

@@ -241,7 +241,7 @@
     <string name="lock_screen_player_permission">Autoriser l\'accès</string>
     <string name="lock_screen_player_permission_subtitle">Nécessite « Afficher par-dessus les autres applications » pour apparaître quand l\'écran s\'éteint</string>
     <string name="lock_screen_flashlight">Lampe torche</string>
-    <string name="lock_screen_open_app">Ouvrir BitChord</string>
+    <string name="lock_screen_open_app">Ouvrir Esei</string>
     <string name="lock_screen">Écran de verrouillage</string>
     <string name="lock_screen_footer">Le lecteur s\'affiche par-dessus l\'écran de verrouillage du téléphone au lieu de le remplacer : votre code, votre schéma et votre empreinte protègent donc toujours le téléphone. Balayez vers le haut ou appuyez sur Retour pour y accéder.</string>
     <string name="lock_screen_when_paused">Afficher en pause</string>
@@ -254,7 +254,7 @@
     <string name="lock_screen_animated_artwork_subtitle">Lit les Canvas et les pochettes animées sur l\'écran de verrouillage. Spotify Canvas remplit l\'écran</string>
     <string name="lock_screen_tall_artwork">Pochette haute</string>
     <string name="lock_screen_tall_artwork_subtitle">Recadre les pochettes fixes au format haut 3:4 au lieu d\'un carré</string>
-    <string name="lock_screen_quick_actions">Boutons lampe torche et BitChord</string>
+    <string name="lock_screen_quick_actions">Boutons lampe torche et Esei</string>
     <string name="lock_screen_quick_actions_subtitle">Les deux boutons ronds sous le lecteur : la lampe torche, et un bouton qui déverrouille et ouvre l\'appli</string>
     <string name="lock_screen_keep_awake">Garder l\'écran allumé</string>
     <string name="lock_screen_keep_awake_subtitle">Empêche l\'écran de se mettre en veille tant que le lecteur est affiché. Consomme plus de batterie</string>
@@ -388,6 +388,7 @@
     <string name="downloaded_playlist_empty">Il ne reste plus rien de cette playlist sur cet appareil</string>
     <string name="no_local_audio_found">Aucun fichier audio trouvé sur cet appareil</string>
     <string name="no_internet_connection">Aucune connexion internet</string>
+    <string name="video_connection_failed">Connection failed. Check your internet and try again.</string>
     <string name="youtube_request_rejected">YouTube Music a rejeté la requête. Essayez de vous reconnecter.</string>
     <string name="something_went_wrong">Un problème est survenu</string>
     <string name="unknown_artist">Artiste inconnu</string>
@@ -1861,11 +1862,11 @@
     <string name="video_tab">Video tab</string>
     <string name="video_tab_subtitle">Off brings back the classic Radio tab and hides Video</string>
     <string name="video_guide_title">Watch videos in Esei?</string>
-    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now — turn it on in Settings whenever you like.</string>
+    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now. Turning it on replaces the Radio tab — Radio stays as a card in Explore. Show me walks you to the switch; Skip and we will not ask again.</string>
     <string name="video_guide_show_me">Show me</string>
     <string name="video_guide_skip">Skip</string>
     <string name="video_guide_settings_hint">Turn the Video tab switch on once to continue. You can turn it off right after — the final choice is yours.</string>
-    <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on — Show me points at the switch that controls it.</string>
+    <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on, so Video has replaced the Radio tab — Radio stays as a card in Explore. Show me walks you to the switch that controls it; Skip and we will not ask again.</string>
     <string name="video_guide_settings_hint_already_on">Your Video tab is already on. Toggle this switch once to continue — you can set it back right after, the final choice is yours.</string>
     <string name="video_guide_replay">Replay Video guide</string>
     <string name="video_guide_replay_subtitle">Show the Video tab guide again on Home</string>

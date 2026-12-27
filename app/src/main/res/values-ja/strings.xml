@@ -235,7 +235,7 @@
     <string name="lock_screen_player_permission">アクセスを許可</string>
     <string name="lock_screen_player_permission_subtitle">画面がオフになったときに表示するには「他のアプリの上に重ねて表示」が必要です</string>
     <string name="lock_screen_flashlight">ライト</string>
-    <string name="lock_screen_open_app">BitChordを開く</string>
+    <string name="lock_screen_open_app">Eseiを開く</string>
     <string name="lock_screen">ロック画面</string>
     <string name="lock_screen_footer">プレイヤーは端末のロック画面を置き換えずにその上に表示されるため、PIN、パターン、指紋による保護はそのままです。上にスワイプするか戻るを押すとロック画面に移ります。</string>
     <string name="lock_screen_when_paused">一時停止中も表示</string>
@@ -248,7 +248,7 @@
     <string name="lock_screen_animated_artwork_subtitle">ロック画面でCanvasや動くカバーを再生します。Spotify Canvasは全画面に表示されます</string>
     <string name="lock_screen_tall_artwork">縦長アートワーク</string>
     <string name="lock_screen_tall_artwork_subtitle">静止画のカバーを正方形ではなく縦長の3:4にトリミングします</string>
-    <string name="lock_screen_quick_actions">ライトとBitChordのボタン</string>
+    <string name="lock_screen_quick_actions">ライトとEseiのボタン</string>
     <string name="lock_screen_quick_actions_subtitle">プレイヤーの下にある2つの丸いボタン：ライトと、ロックを解除してアプリを開くボタン</string>
     <string name="lock_screen_keep_awake">画面をオンのままにする</string>
     <string name="lock_screen_keep_awake_subtitle">プレイヤーの表示中は画面がオフになりません。バッテリーの消費が増えます</string>
@@ -382,6 +382,7 @@
     <string name="downloaded_playlist_empty">このプレイリストの曲はこのデバイスに残っていません</string>
     <string name="no_local_audio_found">このデバイスにオーディオファイルが見つかりません</string>
     <string name="no_internet_connection">インターネット接続がありません</string>
+    <string name="video_connection_failed">Connection failed. Check your internet and try again.</string>
     <string name="youtube_request_rejected">YouTube Musicがリクエストを拒否しました。もう一度ログインしてみてください。</string>
     <string name="something_went_wrong">問題が発生しました</string>
     <string name="unknown_artist">不明なアーティスト</string>
@@ -1827,11 +1828,11 @@
     <string name="video_tab">Video tab</string>
     <string name="video_tab_subtitle">Off brings back the classic Radio tab and hides Video</string>
     <string name="video_guide_title">Watch videos in Esei?</string>
-    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now — turn it on in Settings whenever you like.</string>
+    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now. Turning it on replaces the Radio tab — Radio stays as a card in Explore. Show me walks you to the switch; Skip and we will not ask again.</string>
     <string name="video_guide_show_me">Show me</string>
     <string name="video_guide_skip">Skip</string>
     <string name="video_guide_settings_hint">Turn the Video tab switch on once to continue. You can turn it off right after — the final choice is yours.</string>
-    <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on — Show me points at the switch that controls it.</string>
+    <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on, so Video has replaced the Radio tab — Radio stays as a card in Explore. Show me walks you to the switch that controls it; Skip and we will not ask again.</string>
     <string name="video_guide_settings_hint_already_on">Your Video tab is already on. Toggle this switch once to continue — you can set it back right after, the final choice is yours.</string>
     <string name="video_guide_replay">Replay Video guide</string>
     <string name="video_guide_replay_subtitle">Show the Video tab guide again on Home</string>
