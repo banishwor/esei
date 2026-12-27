@@ -644,8 +644,17 @@ object Downloads {
         videoId: String,
         userInitiated: Boolean = true,
     ): Boolean = withContext(Dispatchers.IO) {
-        val uri = _saved.value[videoId]?.toUri() ?: return@withContext false
-        val deleted = DownloadStore.delete(context, uri)
+        val recorded = _saved.value[videoId] ?: return@withContext false
+        // One file can still answer to two ids — a music video and its
+        // catalogue track deliberately share one, and a pre-identity-fix
+        // same-name adoption could alias two recordings onto one file.
+        // Deleting one id must not take the file out from under the
+        // other: only the last record naming it deletes the bytes.
+        val deleted = if (fileStillReferenced(videoId, recorded, _saved.value)) {
+            true
+        } else {
+            DownloadStore.delete(context, recorded.toUri())
+        }
         forget(videoId)
         if (userInitiated) AutoSave.onDeclined(context, videoId)
         else AutoSave.onEvicted(context, videoId)
@@ -1023,15 +1032,24 @@ object Downloads {
         // conditional removal (forgetObserved) compares the live
         // record and removes it under the same lock, and that is only
         // atomic if a replacement cannot slip between the two map
-        // updates here either.
-        synchronized(recordLock) {
-            val savedMap = _saved.updateAndGet(saved)
-            val metaMap = _savedMetadata.updateAndGet(meta)
-            if (!::prefs.isInitialized) return
-            prefs.edit()
+        // updates here either. Capture, mutate and persist are one
+        // step, so parallel finishes can neither overwrite each
+        // other's record in memory nor reach disk out of order.
+        applyRecordUpdate(recordLock, _saved, _savedMetadata, saved, meta) { savedMap, metaMap ->
+            if (!::prefs.isInitialized) return@applyRecordUpdate
+            // commit(), not apply(): this record is the only proof a
+            // finished file belongs to its track. An async apply()
+            // still queued when the process dies loses the newest
+            // finish — the file is orphaned and uncounted — while a
+            // synchronous commit under the lock means a returned
+            // remember() is durable. Finishes are infrequent and the
+            // maps are small, so the disk write costs nothing that
+            // matters next to the download that preceded it.
+            val committed = prefs.edit()
                 .putString(KEY_SAVED, json.encodeToString(serializer, savedMap))
                 .putString(KEY_SAVED_METADATA, json.encodeToString(metadataSerializer, metaMap))
-                .apply()
+                .commit()
+            if (!committed) Log.w(TAG, "could not persist the download record")
         }
     }
 
@@ -1365,8 +1383,16 @@ object Downloads {
         // Asked on every rung, not just Lossless: High keeps an addon's FLAC
         // when nothing lossy beats YouTube (see [SourceResolver.forDownload]),
         // and a FLAC already on disk is the song whatever the setting.
+        // Adopted only where identity is proven: the record already
+        // names this file for this id. A same artist/title file with no
+        // such record is a different recording until proven otherwise —
+        // adopting it by filename alone would hand this track another
+        // track's audio and alias both records onto one file. An
+        // unowned file is left alone and the transfer allocates a
+        // suffixed name beside it (see DownloadStore.reserveAndBegin).
         LOSSLESS_EXTENSIONS.firstNotNullOfOrNull { extension ->
             DownloadStore.existing(context, DownloadStore.fileNameFor(track, extension))
+                ?.takeIf { uri -> isOwnedDownload(song.videoId, uri.toString(), _saved.value) }
         }?.let { uri ->
             return@withContext Prepared(song.videoId, track, route = null, alreadyAt = uri)
         }
@@ -1451,8 +1477,12 @@ object Downloads {
 
                 val name = DownloadStore.fileNameFor(track, route.extension)
                 val alreadyThere = DownloadStore.existing(context, name)
-                if (alreadyThere != null) {
-                    Log.d(TAG, "$name is already saved; adopting it")
+                if (alreadyThere != null && isOwnedDownload(id, alreadyThere.toString(), _saved.value)) {
+                    // Only this track's own recorded file may be adopted.
+                    // A same-name file recorded for another id — or for
+                    // none — is not this recording; reserveAndBegin below
+                    // allocates a suffixed name beside it instead.
+                    Log.d(TAG, "$name is already saved for $id; adopting it")
                     remember(song, track, alreadyThere)
                     DownloadSession.done(id)
                     clear(id)
@@ -1469,7 +1499,12 @@ object Downloads {
                 // upstream of here instead (see [keepable]), and falls back to
                 // a route that can.
                 check(route.offlineHls == null) { "Manifest downloads are saved as files, not packages" }
-                val destination = DownloadStore.begin(context, name, route.mimeType)
+                // Name claimed atomically with allocation: a parallel
+                // same-name download, or a finished same-name file
+                // belonging to another recording, pushes this one to a
+                // suffixed name with its own `.part` — never a shared
+                // destination one commit overwrites.
+                val destination = DownloadStore.reserveAndBegin(context, name, route.mimeType)
                 pending = destination
                 destination.openStream().use { sink ->
                     route.write(sink) { written, total ->
@@ -2167,6 +2202,42 @@ internal fun shouldPruneObservedRecord(
  */
 internal fun isOwnedDownload(videoId: String, uri: String, saved: Map<String, String>): Boolean =
     saved[videoId] == uri
+
+/**
+ * True when some id other than [videoId] also records [uri] — deleting
+ * [videoId]'s save must then keep the file for that other id. Covers
+ * the deliberate music-video/catalogue alias and any same-name alias a
+ * build from before download identity was enforced left behind.
+ */
+internal fun fileStillReferenced(videoId: String, uri: String, saved: Map<String, String>): Boolean =
+    saved.any { (id, recorded) -> id != videoId && recorded == uri }
+
+/**
+ * Capture, mutate and persist the two download-record maps as one
+ * atomic step under [lock].
+ *
+ * The transforms are applied to the live maps inside the lock and
+ * [persist] is handed exactly the maps that resulted, still inside
+ * the lock — so two finishes racing on different threads serialise
+ * whole: neither transform reads a map the other is about to replace,
+ * and no older snapshot can be persisted after a newer one. Split
+ * out from [Downloads.record] so that guarantee is testable without
+ * Android preferences.
+ */
+internal fun <S, M> applyRecordUpdate(
+    lock: Any,
+    saved: MutableStateFlow<Map<String, S>>,
+    meta: MutableStateFlow<Map<String, M>>,
+    savedUpdate: (Map<String, S>) -> Map<String, S>,
+    metaUpdate: (Map<String, M>) -> Map<String, M>,
+    persist: (Map<String, S>, Map<String, M>) -> Unit,
+) {
+    synchronized(lock) {
+        val savedMap = saved.updateAndGet(savedUpdate)
+        val metaMap = meta.updateAndGet(metaUpdate)
+        persist(savedMap, metaMap)
+    }
+}
 
 internal fun Throwable.isOutOfSpace(): Boolean {
     var cause: Throwable? = this

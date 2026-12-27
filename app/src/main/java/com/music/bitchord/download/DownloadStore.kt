@@ -180,17 +180,41 @@ object DownloadStore {
          */
         fun openStream(): OutputStream = EncryptedStore.encryptingStream(part)
 
+        /**
+         * Set by [reserveAndBegin]: frees this destination's name claim.
+         * Released exactly once, by whichever of [commit]/[abort] ends the
+         * download — after commit the finished file itself keeps the name
+         * taken, and after abort the name is honestly free again.
+         */
+        internal var releaseReservation: (() -> Unit)? = null
+        private var reservationReleased = false
+
+        private fun releaseOnce() {
+            if (reservationReleased) return
+            reservationReleased = true
+            releaseReservation?.invoke()
+            releaseReservation = null
+        }
+
         /** @return the uri the finished file can be reached at. */
         fun commit(): Uri {
-            if (!part.renameTo(target)) error("Could not finish writing $name")
-            // No media scan, deliberately: the file is in private storage and
-            // encrypted. Nothing outside this app may index it, list it or
-            // play it — that is the point of where it lives.
-            return Uri.fromFile(target)
+            try {
+                if (!part.renameTo(target)) error("Could not finish writing $name")
+                // No media scan, deliberately: the file is in private storage and
+                // encrypted. Nothing outside this app may index it, list it or
+                // play it — that is the point of where it lives.
+                return Uri.fromFile(target)
+            } finally {
+                releaseOnce()
+            }
         }
 
         fun abort() {
-            part.delete()
+            try {
+                part.delete()
+            } finally {
+                releaseOnce()
+            }
         }
     }
 
@@ -206,9 +230,40 @@ object DownloadStore {
         val target = privateFile(context, name)
         val folder = target.parentFile ?: error("No download folder")
         if (!folder.exists() && !folder.mkdirs()) error("Could not create ${folder.path}")
-        val part = File(folder, ".$name.part")
-        part.delete()
+        // A `.part` unique to this download, never a shared sibling two
+        // same-name downloads both write (and the second one's begin()
+        // deletes out from under the first). The token makes the partial
+        // file private to this transfer even if name allocation is ever
+        // bypassed; commit renames it onto the reserved final name.
+        val part = File(folder, partFileName(name, java.util.UUID.randomUUID().toString()))
         return Pending(Uri.fromFile(target), name, part = part, target = target)
+    }
+
+    /** Destination names claimed by downloads still in flight. */
+    private val nameReservations = DownloadNameReservations()
+
+    /**
+     * Claim a destination for [baseName] and begin writing it, atomically.
+     *
+     * A file name is artist/title only, so two different recordings can
+     * sanitise to the same one. The first claim gets the plain name; a
+     * same-name download that arrives while that file exists — or while
+     * it is still being written — gets `Name (2).ext`, `(3)`, and so on,
+     * never the other recording's file and never its `.part`. Choosing
+     * and reserving happen under one lock, so parallel workers cannot
+     * both see "free" and pick the same name. The claim is released by
+     * [Pending.commit]/[Pending.abort].
+     */
+    fun reserveAndBegin(context: Context, baseName: String, mimeType: String): Pending {
+        val candidate = nameReservations.reserve(baseName) { existing(context, it) != null }
+        return try {
+            begin(context, candidate, mimeType).also { pending ->
+                pending.releaseReservation = { nameReservations.release(candidate) }
+            }
+        } catch (t: Throwable) {
+            nameReservations.release(candidate)
+            throw t
+        }
     }
 
     private fun privateFile(context: Context, name: String) =
@@ -364,3 +419,40 @@ object DownloadStore {
 
     private fun freeSpacePath(context: Context): String = context.filesDir.path
 }
+
+/**
+ * The plain [baseName] when it is free, else the first `Name (n).ext`
+ * that is — [taken] answering for both finished files and names other
+ * in-flight downloads have claimed.
+ */
+internal fun allocateDownloadName(baseName: String, taken: (String) -> Boolean): String =
+    if (!taken(baseName)) baseName else DownloadStore.nextAvailableName(baseName, taken)
+
+/**
+ * In-flight destination-name claims, so choosing a name and holding it
+ * are one atomic step.
+ *
+ * Without the claim, two parallel downloads of different recordings
+ * that sanitise to one artist/title name both see no file yet, both
+ * write the same `.part`, and one commit overwrites the other — after
+ * which both records point at one file and deleting either deletes
+ * both. A claim is held from allocation until commit/abort; after
+ * commit the finished file keeps the name taken on disk.
+ */
+internal class DownloadNameReservations {
+    private val lock = Any()
+    private val reserved = HashSet<String>()
+
+    fun reserve(baseName: String, taken: (String) -> Boolean): String = synchronized(lock) {
+        val candidate = allocateDownloadName(baseName) { it in reserved || taken(it) }
+        reserved += candidate
+        candidate
+    }
+
+    fun release(name: String) {
+        synchronized(lock) { reserved.remove(name) }
+    }
+}
+
+/** A `.part` name private to one transfer of [name]; see [DownloadStore.begin]. */
+internal fun partFileName(name: String, uniqueToken: String): String = ".$name-$uniqueToken.part"
