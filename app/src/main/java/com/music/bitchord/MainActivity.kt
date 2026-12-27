@@ -5194,7 +5194,7 @@ private fun BitChordApp(
                                         } else navigator.push(AppRoute.Settings)
                                         }
                                     },
-                                    onSwipeProfile = { forward -> if (!videoGuideWalkthrough) viewModel.stepProfile(forward) },
+                                    onSwipeProfile = { forward -> !videoGuideWalkthrough && viewModel.stepProfile(forward) },
                                 )
                             }
                         },
