@@ -43,13 +43,15 @@ import java.io.File
  *    running — out of its own reach, however large it is: a single track
  *    bigger than the ceiling is kept, and Downloads simply sits over the
  *    line until it ages.
- *  - **Playing.** The track in the player now, playing or paused —
- *    [AutoSave.currentMediaId], fed by the sampler, track transitions
- *    and the restored queue at launch. Not [AutoSave.progress]: that is
- *    null for a >15-minute, Video-origin, local or paused track, and
- *    the save under the listener is protected whatever its eligibility.
- *    Re-checked at delete time, not only in the snapshot, so a track
- *    that became current while this run was deciding is spared.
+ *  - **Playing.** The track(s) in the player now, playing or paused —
+ *    [AutoSave.currentIdentity], published authoritatively by the
+ *    actual restore, transitions and handoffs (both readers during a
+ *    blend). Not [AutoSave.progress]: that is null for a >15-minute,
+ *    Video-origin, local or paused track, and the save under the
+ *    listener is protected whatever its eligibility. While identity
+ *    is uncertain (launch, before the restored queue is published)
+ *    eviction defers entirely: a LastPlayed guess can name the wrong
+ *    track. Re-checked at delete time, not only in the snapshot.
  *  - **In flight.** A save whose track is queued or running again — a
  *    re-download of a track already saved, replacing its file.
  *
@@ -99,6 +101,14 @@ object StorageCap {
         val capBytes = AppSettings.downloadStorageCapGb.value * BYTES_PER_GB
         var total = Downloads.savedStorageBytes()
         if (total <= capBytes) return
+        // Identity uncertain: the restored queue has not been published
+        // yet, so any guess could protect the wrong save and delete the
+        // paused restored one. Defer; the service re-runs enforce after
+        // publishing, and every later download enforces again.
+        if (!AutoSave.currentIdentity.value.certain) {
+            Log.d(TAG, "downloads are over the storage cap but current track is not known yet; deferring")
+            return
+        }
 
         val saves = snapshot(context)
         // Nothing removable, or nothing at all: the protected remainder is
@@ -115,9 +125,10 @@ object StorageCap {
             // The snapshot ages while deletions run: a track that became
             // current since it was taken is protected now, whatever the
             // snapshot said. Over-protection only delays the cap.
-            val currentId = AutoSave.currentMediaId.value
-            val currentUri = currentId?.let { Downloads.saved.value[it] }
-            if (!shouldEvict(save.ids, save.uri, currentId, currentUri)) continue
+            val identity = AutoSave.currentIdentity.value
+            val protectedUris = identity.protectedIds
+                .mapNotNull { Downloads.saved.value[it] }.toSet()
+            if (!shouldEvict(save.ids, save.uri, identity, protectedUris)) continue
             // Eviction is the cap's doing, not the listener's refusal:
             // auto-save discounts the banked total instead of declining
             // the track (see Downloads.delete).
@@ -140,10 +151,11 @@ object StorageCap {
         // The playing track under the id the queue knows it by, and the save
         // it resolves to: a music video and the catalogue track it was saved
         // as are two ids for one file, and either can be the one playing.
-        val playingId = AutoSave.currentMediaId.value
-        // Read-only record lookup: the alias uri, without the pruning
+        val identity = AutoSave.currentIdentity.value
+        // Read-only record lookup: alias uris, without the pruning
         // side effect a verified lookup would carry into a passive check.
-        val playingUri = playingId?.let { Downloads.saved.value[it] }
+        val protectedUris = identity.protectedIds
+            .mapNotNull { Downloads.saved.value[it] }.toSet()
         val nowSeconds = System.currentTimeMillis() / 1_000
 
         return recorded.entries
@@ -165,8 +177,9 @@ object StorageCap {
                         uriString in likedUris ||
                             ids.any { it in likedIds } ||
                             ids.any { it in inFlight } ||
-                            (playingId != null && playingId in ids) ||
-                            (playingUri != null && playingUri == uriString) ||
+                            !identity.certain ||
+                            ids.any { it in identity.protectedIds } ||
+                            uriString in protectedUris ||
                             // Undated counts as protected rather than as
                             // ancient: nothing dates it, so nothing may
                             // pronounce it a week old.
@@ -187,16 +200,19 @@ object StorageCap {
     }
 
     /**
-     * May this save be evicted, given the track current *now*? The save
-     * is the current track's when either id matches — a music video and
-     * the catalogue track it was saved as are two ids for one file.
+     * May this save be evicted, given identity *now*? Never while
+     * identity is uncertain. The save is a current reader's when any id
+     * matches — a music video and the catalogue track it was saved as
+     * are two ids for one file, hence [protectedUris] beside the ids.
      */
     internal fun shouldEvict(
         ids: List<String>,
         uri: String,
-        currentId: String?,
-        currentUri: String?,
-    ): Boolean = !(currentId != null && currentId in ids) && currentUri != uri
+        identity: AutoSave.CurrentMediaIdentity,
+        protectedUris: Set<String>,
+    ): Boolean = identity.certain &&
+        ids.none { it in identity.protectedIds } &&
+        uri !in protectedUris
 
     private fun isEncryptedSave(uriString: String): Boolean =
         EncryptedStore.isStorePath(runCatching { Uri.parse(uriString).path }.getOrNull())

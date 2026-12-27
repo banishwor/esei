@@ -211,15 +211,16 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // thread and after both records it reads are open.
         CoroutineScope(Dispatchers.IO).launch {
             runCatching {
-                // The restored queue's current track is protected from
-                // this launch enforce even before the player reports it:
-                // AutoSave has seen no sampler tick yet this process.
-                if (AutoSave.currentMediaId.value == null) {
-                    LastPlayed.load()?.let { snapshot ->
-                        snapshot.songs.getOrNull(snapshot.index)?.videoId?.let {
-                            AutoSave.noteCurrentMedia(it)
-                        }
-                    }
+                // Provisional only: LastPlayed may not be the queue the
+                // service actually restores (party stash / bounded
+                // context), so this seed neither certifies identity nor
+                // overwrites the service's authoritative publish. While
+                // identity is uncertain StorageCap defers; the service
+                // re-runs enforce once it publishes the restored track.
+                LastPlayed.load()?.let { snapshot ->
+                    AutoSave.seedCurrentMedia(
+                        snapshot.songs.getOrNull(snapshot.index)?.videoId,
+                    )
                 }
                 StorageCap.enforce(this@BitChordApplication)
             }
