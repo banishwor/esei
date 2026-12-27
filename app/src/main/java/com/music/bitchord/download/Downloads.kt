@@ -509,14 +509,15 @@ object Downloads {
      */
     suspend fun savedUri(context: Context, videoId: String): Uri? = withContext(Dispatchers.IO) {
         val recorded = _saved.value[videoId] ?: return@withContext null
+        val observedMeta = _savedMetadata.value[videoId]
         if (!isEncryptedSave(recorded)) {
-            forget(videoId)
+            forgetObserved(videoId, recorded, observedMeta) { !isEncryptedSave(recorded) }
             return@withContext null
         }
         val uri = recorded.toUri()
         if (DownloadStore.exists(context, uri)) return@withContext uri
         Log.d(TAG, "$videoId was downloaded but the file is gone; forgetting it")
-        forget(videoId)
+        forgetObserved(videoId, recorded, observedMeta) { !DownloadStore.exists(context, uri) }
         null
     }
 
@@ -595,14 +596,38 @@ object Downloads {
      */
     fun verifiedSavedUri(videoId: String): String? {
         val recorded = _saved.value[videoId] ?: return null
+        val observedMeta = _savedMetadata.value[videoId]
         if (!isEncryptedSave(recorded)) {
-            forget(videoId)
+            forgetObserved(videoId, recorded, observedMeta) { !isEncryptedSave(recorded) }
             return null
         }
         if (!isMissingLocalFile(recorded)) return recorded
         Log.d(TAG, "$videoId was downloaded but the file is gone; forgetting it")
-        forget(videoId)
+        forgetObserved(videoId, recorded, observedMeta) { isMissingLocalFile(recorded) }
         return null
+    }
+
+    /**
+     * Whether [videoId] has a verified save, answering without touching
+     * the record — the read-only counterpart to [verifiedSavedUri], for
+     * passive validation that runs speculatively and may be superseded
+     * mid-check (the next-song gate's settled check).
+     *
+     * That distinction is a data-integrity one, not tidiness. A check
+     * that prunes as a side effect cannot be made safe by cancelling
+     * its job: cancellation is cooperative, and a non-suspending call
+     * already inside the check still runs its writes to completion. If
+     * the record it read has meanwhile been replaced by a fresh save
+     * for the same id, an unconditional forget-by-id would delete the
+     * replacement and its metadata. So this peek never writes, however
+     * it is interrupted; a stale record it reports as absent is left
+     * for an explicit path — [savedUri], [verifiedSavedUri],
+     * [forgetMissing] — to reconcile when something actually tries to
+     * use it.
+     */
+    fun hasVerifiedSave(videoId: String): Boolean {
+        val recorded = _saved.value[videoId] ?: return false
+        return isEncryptedSave(recorded) && !isMissingLocalFile(recorded)
     }
 
     /**
@@ -629,6 +654,44 @@ object Downloads {
 
     private fun forget(videoId: String) {
         record(saved = { it - videoId }, meta = { it - videoId })
+    }
+
+    /**
+     * [forget], but only for the exact record the caller observed and
+     * found wanting — and only while it is still wanting.
+     *
+     * URI equality alone is not record identity: download names are
+     * deterministic, so a fresh save for the same song commits to the
+     * same path the stale check just found missing. Metadata equality
+     * alone is not identity either: a re-download reuses the original
+     * date-added, so the replacement's metadata can be identical. So
+     * removal requires all three, judged at removal instant under
+     * [recordLock] (which [record] holds for its whole update, so no
+     * replacement can land between the judgement and the removal):
+     * the uri is unchanged, the metadata is unchanged, and
+     * [stillInvalid] — the file still missing, or still not an
+     * encrypted save — still holds. A fresh file at the same path
+     * therefore blocks removal however identical the record looks,
+     * and a replacement at a different path blocks it by uri.
+     */
+    private fun forgetObserved(
+        videoId: String,
+        recorded: String,
+        observedMeta: SavedSongMetadata?,
+        stillInvalid: () -> Boolean,
+    ) {
+        synchronized(recordLock) {
+            if (shouldPruneObservedRecord(
+                    observedUri = recorded,
+                    observedMeta = observedMeta,
+                    currentUri = _saved.value[videoId],
+                    currentMeta = _savedMetadata.value[videoId],
+                    stillInvalid = stillInvalid(),
+                )
+            ) {
+                forget(videoId)
+            }
+        }
     }
 
     /**
@@ -956,10 +1019,15 @@ object Downloads {
         saved: (Map<String, String>) -> Map<String, String>,
         meta: (Map<String, SavedSongMetadata>) -> Map<String, SavedSongMetadata>,
     ) {
-        val savedMap = _saved.updateAndGet(saved)
-        val metaMap = _savedMetadata.updateAndGet(meta)
-        if (!::prefs.isInitialized) return
+        // The lock covers the update as well as the persist: a
+        // conditional removal (forgetObserved) compares the live
+        // record and removes it under the same lock, and that is only
+        // atomic if a replacement cannot slip between the two map
+        // updates here either.
         synchronized(recordLock) {
+            val savedMap = _saved.updateAndGet(saved)
+            val metaMap = _savedMetadata.updateAndGet(meta)
+            if (!::prefs.isInitialized) return
             prefs.edit()
                 .putString(KEY_SAVED, json.encodeToString(serializer, savedMap))
                 .putString(KEY_SAVED_METADATA, json.encodeToString(metadataSerializer, metaMap))
@@ -2073,6 +2141,24 @@ internal fun offlinePackageBadge(dash: Boolean): String {
 /** True when the id has a saved record whose file still exists. */
 internal fun alreadyDownloaded(saved: Map<String, String>, id: String, exists: (String) -> Boolean): Boolean =
     saved[id]?.let(exists) == true
+
+/**
+ * Whether an explicit cleanup may remove the record it observed: the
+ * uri and the full metadata are both still the observed ones, and the
+ * file is still invalid at removal instant. Neither equality alone is
+ * record identity — deterministic download names reuse the same path
+ * for a fresh save, and a re-download reuses the original date-added
+ * so its metadata can be identical — but a fresh file at that path
+ * makes [stillInvalid] false, and a replacement elsewhere changes
+ * the uri. See Downloads.forgetObserved.
+ */
+internal fun shouldPruneObservedRecord(
+    observedUri: String,
+    observedMeta: SavedSongMetadata?,
+    currentUri: String?,
+    currentMeta: SavedSongMetadata?,
+    stillInvalid: Boolean,
+): Boolean = stillInvalid && currentUri == observedUri && currentMeta == observedMeta
 
 /**
  * True only when [uri] is the file already recorded for [videoId]. A file with

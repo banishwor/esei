@@ -169,14 +169,13 @@ object AudioCache {
     private const val RENDITION_KEYS_TTL_MS = 5_000L
 
     /**
-     * Grace period before reading ahead. The seconds just after a track starts
-     * are when the player is filling its own buffer and the listener is waiting
-     * on sound; read-ahead competing for bandwidth there would trade the gap
-     * between songs for a gap at the start of one. It also collapses a burst of
-     * skips into a single fetch of wherever the listener lands, and leaves the
-     * player's opening burst holding the cache entry alone — see [fetchWhole].
+     * How often the next-song byte gate re-checks whether the current song
+     * has settled. The gate itself — not a fixed grace delay — is what keeps
+     * read-ahead from competing with the playing song's opening burst: bytes
+     * wait for the current song to be local, cached, smart-copied or buffered
+     * to its end, however long that takes. See [NextSongCacheGate].
      */
-    private const val PREFETCH_DELAY_MS = 8_000L
+    private const val NEXT_SONG_GATE_POLL_MS = 1_000L
 
     /** How long to leave the player alone with an entry before trying again. */
     private const val RETRY_DELAY_MS = 5_000L
@@ -1424,7 +1423,12 @@ object AudioCache {
      * is left alone, and a different one replaces it outright, since on a run
      * of skips only wherever the listener actually lands is worth chasing.
      */
-    fun prefetchQueue(upcoming: List<Upcoming>) {
+    internal fun prefetchQueue(
+        upcoming: List<Upcoming>,
+        currentState: () -> NextSongCacheGate.CurrentState = {
+            NextSongCacheGate.CurrentState(settled = true)
+        },
+    ) {
         val mediaIds = upcoming.map { it.mediaId }
         if (mediaIds == pendingQueue) return
         android.util.Log.d("BCFetchDebug", "prefetchQueue: head ${pendingQueue.firstOrNull()} -> ${mediaIds.firstOrNull()}")
@@ -1510,19 +1514,64 @@ object AudioCache {
                 val cacheBytes = (!substitutable || warmed != null) && !pinnedToYouTube
                 if (cacheBytes) {
                     launch(TrackLog.about(next)) {
-                        delay(PREFETCH_DELAY_MS)
+                        // Option 2: the next song was prepared above (stream
+                        // resolved/pinned early), but its bytes wait until
+                        // the playing song no longer needs the connection —
+                        // local, whole in cache, whole in its smart copy, or
+                        // buffered to its end, and its smart copy not still
+                        // filling. Polled, not one fixed delay: a copy that
+                        // finishes at 40s releases the next song at 40s,
+                        // where the old single check after the head preload
+                        // simply never fetched the rest. A current song that
+                        // never settles still releases it near the transition
+                        // or once the connection is effectively idle — see
+                        // [NextSongCacheGate]. Whole next song even on
+                        // metered data, one song only; caching it counts as
+                        // neither listening nor auto-save.
+                        while (pendingQueue.firstOrNull() == next) {
+                            // The service collapses local / fully cached /
+                            // smart-copy-complete / buffered-to-end into
+                            // `settled`, and reports remaining / buffered-
+                            // ahead / idle for the fallbacks; it alone can
+                            // see the player.
+                            val current = runCatching { currentState() }
+                                .getOrDefault(NextSongCacheGate.CurrentState())
+                            val decision = NextSongCacheGate.decide(
+                                NextSongCacheGate.Inputs(
+                                    currentLocal = current.settled,
+                                    currentFullyCached = false,
+                                    currentSmartCopyComplete = false,
+                                    currentBufferedToEnd = false,
+                                    currentSmartBufferHolding =
+                                        SmartTrackBuffer.holdsBandwidthForCurrentTrack(),
+                                    currentRemainingMs = current.remainingMs,
+                                    currentBufferedAheadMs = current.bufferedAheadMs,
+                                    currentIdle = current.idle,
+                                    nextAlreadyWhole = isFullyCached(
+                                        Uri.parse("bitchord://watch?v=$next"),
+                                    ),
+                                    metered = AppSettings.meteredConnection.value == true,
+                                ),
+                            )
+                            when (decision) {
+                                NextSongCacheGate.Decision.SKIP_ALREADY_WHOLE -> return@launch
+                                NextSongCacheGate.Decision.FETCH_WHOLE -> break
+                                NextSongCacheGate.Decision.PREPARE_ONLY ->
+                                    delay(NEXT_SONG_GATE_POLL_MS)
+                            }
+                        }
+                        if (pendingQueue.firstOrNull() != next) return@launch
                         fetch(next, 0, PRELOAD_BYTES)
-                        // The playing track's own copy goes first while it is
-                        // still filling: that is the one that has to survive a
-                        // dropped connection, and two full-track downloads
-                        // would split the connection between them. The next
-                        // track still gets its head preload above.
-                        if (!SmartTrackBuffer.holdsBandwidthForCurrentTrack()) fetchWhole(next)
+                        fetchWhole(next)
                     }
                 }
                 launch {
-                    delay(PREFETCH_DELAY_MS)
-                    for (id in videoIds.take(QUEUE_LOOKAHEAD + 1).let { if (cacheBytes) it.drop(1) else it }) {
+                    // Prepare early: resolving costs round trips, not stream
+                    // bytes, so it no longer waits out the prefetch delay —
+                    // including the next track itself, whose bytes are gated
+                    // above but whose stream should already be warm when the
+                    // gate opens or the transition arrives.
+                    for (id in videoIds.take(QUEUE_LOOKAHEAD + 1)) {
                         // A track already pinned to another source has no use
                         // for a YouTube URL: nothing will ask for one, and
                         // minting it spends a client walk to fill a cache entry
@@ -1653,32 +1702,71 @@ object AudioCache {
                 TrackLog.d(TAG, "$videoId is no longer the read-ahead target; stopping", about = videoId)
                 return
             }
+            // The head first, every attempt: opening the pinned stream is
+            // what records its real length against its real key, which is
+            // the only length [cacheWholeOnce] may trust for a substitute.
+            // Already-cached heads return from [fetch] without a network read.
+            fetch(videoId, 0, PRELOAD_BYTES)
             if (cacheWholeOnce(videoId)) return
             delay(RETRY_DELAY_MS)
         }
         TrackLog.d(TAG, "stopped short of caching $videoId in full", about = videoId)
     }
 
-    /** @return true once every range of [videoId] is on disk. */
+    /**
+     * @return true once every range of [videoId] up to the per-track cap is
+     * on disk. The entry measured is the one playback will read — the `#alt`
+     * entry when a substitute is pinned, the plain entry otherwise — and the
+     * length is that rendition's own, recorded when its head was opened.
+     * Measuring the plain key against YouTube's length, as this once did,
+     * made a substituted next song look permanently unwritten: every chunk
+     * landed under `#alt`, every check read the empty plain entry, and the
+     * fetch gave up after its probe.
+     */
     private suspend fun cacheWholeOnce(videoId: String): Boolean {
-        val total = runCatching { StreamResolver.contentLength(videoId) }.getOrNull()
-            ?: return false
+        val uri = Uri.parse("bitchord://watch?v=$videoId")
+        val key = cacheKeyOf(uri)
+        val recorded = contentLengthOf(uri)
+        val total = when {
+            recorded > 0 -> recorded
+            // Only the plain entry is YouTube's own rendition, so only it
+            // may borrow YouTube's length. A substitute whose length is not
+            // recorded yet waits for the head fetch to record it.
+            key == videoId ->
+                runCatching { StreamResolver.contentLength(videoId) }.getOrNull()
+                    ?: return false
+            else -> return false
+        }
+        // One song, bounded: an hour-long lossless next track stops at the
+        // cap and the player streams the rest, rather than read-ahead
+        // evicting a quarter of the cache for a song that may be skipped.
+        val target = minOf(
+            total,
+            NextSongCacheGate.maxWholeBytes(AppSettings.audioCacheLimitBytes.value),
+        )
+        if (target < total) {
+            TrackLog.d(
+                TAG,
+                "read-ahead for $videoId capped at $target of $total bytes",
+                about = videoId,
+            )
+        }
 
         var position = 0L
-        while (position < total) {
+        while (position < target) {
             // Checked per chunk, not just once per pass: a track long enough
             // to need several chunks can lose the race partway through one,
             // and a queue change mid-pass is exactly the "the player has it
             // now" case the guard in [fetchWhole] exists for.
             if (pendingQueue.firstOrNull() != videoId) return false
-            val length = minOf(CHUNK_BYTES, total - position)
-            if (cache.getCachedBytes(videoId, position, length) < length) {
+            val length = minOf(CHUNK_BYTES, target - position)
+            if (cache.getCachedBytes(key, position, length) < length) {
                 fetch(videoId, position, length)
                 // Written nowhere means the entry is held elsewhere; the rest
                 // of this pass would be just as wasted. See [fetch] for why
                 // this can be true even though the fetch just above returned
                 // without error.
-                if (cache.getCachedBytes(videoId, position, length) < length) return false
+                if (cache.getCachedBytes(key, position, length) < length) return false
             }
             position += length
         }
@@ -2386,9 +2474,16 @@ object AudioCache {
      * Pulls [length] bytes of [videoId] from [position] into the cache.
      * [CacheWriter] fetches only the gaps, so a range already partly on disk —
      * from a track played earlier, or skipped back to — costs only the rest.
+     *
+     * The entry checked is the one [keyFactory] will write — `#alt` when a
+     * substitute is pinned — not the plain videoId. Checking the plain entry
+     * while writing `#alt` made every substituted fetch look like it had
+     * lost the entry to another writer and stop after its probe.
      */
-    private suspend fun fetch(videoId: String, position: Long, length: Long) =
-        fetch(videoId, Uri.parse("bitchord://watch?v=$videoId"), position, length)
+    private suspend fun fetch(videoId: String, position: Long, length: Long) {
+        val uri = Uri.parse("bitchord://watch?v=$videoId")
+        fetch(cacheKeyOf(uri), uri, position, length)
+    }
 
     /**
      * [pinKey] forces the write to land under [cacheKey] instead of wherever

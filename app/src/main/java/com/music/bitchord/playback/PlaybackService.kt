@@ -1188,6 +1188,31 @@ class PlaybackService : MediaLibraryService() {
     private val manualUpgradeThrottle = ManualUpgradeThrottle(MANUAL_UPGRADE_COOLDOWN_MS)
     /** The upcoming ids read-ahead was last asked to warm, so an unchanged queue isn't asked again. */
     private var preferredPrefetchRequest: List<String>? = null
+
+    /**
+     * Whether the playing song still needs the connection, for the next-song
+     * byte gate — settled, time to the transition, buffered cushion, idle.
+     * Written on the main thread (the player is confined there), read by
+     * read-ahead's poll on IO, hence volatile: the poll must never act on a
+     * stale settled/remaining pair from before a track change.
+     */
+    @Volatile
+    private var currentGateState: NextSongCacheGate.CurrentState =
+        NextSongCacheGate.CurrentState()
+
+    /**
+     * The storage half of [currentGateState]'s settled flag — downloaded,
+     * whole in cache, whole smart copy — cached per media item. The checks
+     * behind it stat files, take locks and read cache metadata, so they
+     * run on IO, throttled, only while playing,
+     * and never again once settled; see [CurrentSettledCache]. Touched on
+     * the main thread here and from the IO validation's completion, and
+     * synchronised internally for exactly that.
+     */
+    private val currentSettledCache = CurrentSettledCache()
+
+    /** The in-flight off-main settled check, so a track change can cancel it. */
+    private var gateValidationJob: Job? = null
     private var autoplaySeed: String? = null
 
     /** Index in the live queue represented by entry zero of the persisted window. */
@@ -1613,6 +1638,11 @@ class PlaybackService : MediaLibraryService() {
             // Turning repeat-all back off can leave the current item at the end
             // of the queue, which is the same trigger as a normal transition.
             loadAutoplayForCurrentTrack()
+            // The toggle changes what "next" means — repeat-one makes it this
+            // song again — so read-ahead selection re-runs now instead of
+            // leaving the pre-toggle target fetching a song that is no
+            // longer next (or never starting the one that now is).
+            player?.let { if (it.isPlaying) prefetchAround(it) }
         }
 
         /**
@@ -8039,7 +8069,15 @@ class PlaybackService : MediaLibraryService() {
             return
         }
         val nextIndex = player.nextMediaItemIndex
-        val upcomingSongs = if (nextIndex != C.INDEX_UNSET) {
+        // Repeat-one's "next" is the playing song itself: no read-ahead
+        // target, and any stale one from before the toggle is dropped by
+        // the empty request below rather than left fetching.
+        val hasNext = NextSongCacheGate.hasNextTrack(
+            currentIndex = player.currentMediaItemIndex,
+            nextIndex = nextIndex,
+            repeatOne = player.repeatMode == Player.REPEAT_MODE_ONE,
+        )
+        val upcomingSongs = if (hasNext) {
             val end = (nextIndex + AudioCache.QUEUE_DEPTH - 1).coerceAtMost(player.mediaItemCount - 1)
             // A video about to be converted plays under another id, so every
             // byte warmed for it now would be wasted.
@@ -8052,6 +8090,7 @@ class PlaybackService : MediaLibraryService() {
         // So whatever read-ahead writes for these can be named in the Cached
         // songs folder; its own requests carry nothing but an id.
         AudioCache.noteSongs(upcomingSongs)
+        updateCurrentGateState(player)
         val request = upcomingSongs.map { it.videoId }
         if (request == preferredPrefetchRequest) return
         preferredPrefetchRequest = request
@@ -8067,6 +8106,13 @@ class PlaybackService : MediaLibraryService() {
                         target = TrackMatcher.targetOf(song),
                     )
                 },
+                // Option 2 byte gate, read live on every poll: the next
+                // song's bytes wait until the playing song is local or
+                // downloaded, whole in the playback cache, whole in its
+                // Smart Track Buffer copy, or buffered to its end — or the
+                // near-transition / idle fallback fires. Video-queue rows
+                // are ordinary queue rows here, so they are in.
+                currentState = { currentGateState },
             )
         }
 
@@ -8323,8 +8369,108 @@ class PlaybackService : MediaLibraryService() {
      * [SEEK_SETTLE_MS] since the last seek, so scrubbing toward the end of a
      * track or skipping through a queue never fetches anything ahead.
      */
+    /**
+     * Recomputes [currentGateState] from the live player. Main thread only;
+     * ticked from [driveDirectWindow] whether or not Direct Source Stream
+     * is on, and from [prefetchAround] whenever read-ahead is (re)aimed, so
+     * the next-song gate opens the moment the playing song stops needing
+     * the connection — or the transition nears, or the buffered cushion
+     * makes the connection effectively idle.
+     *
+     * This tick reads player properties and nothing else. Whether the song
+     * is settled *in storage* — a verified download, a whole smart copy, a
+     * whole cache entry — is [CurrentSettledCache]'s answer: those checks
+     * stat files, take the smart buffer's lock and read Media3 cache
+     * metadata, so they run on IO, throttled per item, only while playing,
+     * and never again once settled. Paused or idle, no storage check is started at all and the
+     * last known settled stands, while remaining/buffered/idle below still
+     * update from the player every tick. A local-scheme uri and
+     * buffered-to-end need no storage access, so they still settle here,
+     * paused included, as they always did.
+     */
+    private fun updateCurrentGateState(exoPlayer: ExoPlayer) {
+        val item = exoPlayer.currentMediaItem
+        val uri = item?.localConfiguration?.uri
+        val playbackState = exoPlayer.playbackState
+        val tick = currentSettledCache.onTick(
+            key = if (item != null && uri != null) {
+                CurrentSettledCache.Key(item.mediaId, uri.toString())
+            } else {
+                null
+            },
+            // Buffering with play intent counts as playing: the song is
+            // claiming the connection, and its storage answer is due.
+            // Paused, idle and ended ask storage nothing.
+            active = exoPlayer.playWhenReady &&
+                playbackState != Player.STATE_IDLE &&
+                playbackState != Player.STATE_ENDED,
+            localScheme = uri?.scheme == "file" || uri?.scheme == "content" ||
+                uri?.scheme == "smb",
+            bufferedToEnd = item != null && uri != null &&
+                NextSongCacheGate.bufferedToEnd(
+                    exoPlayer.duration,
+                    exoPlayer.bufferedPosition,
+                ),
+            nowMs = SystemClock.elapsedRealtime(),
+        )
+        if (tick.supersededPending) {
+            // The item changed under a running check. Cancelling saves
+            // the wasted work and the cache's generation guard drops its
+            // answer either way; the check itself is read-only, so a
+            // superseded job already inside it can write nothing for the
+            // previous song however cancellation lands.
+            gateValidationJob?.cancel()
+            gateValidationJob = null
+        }
+        val validation = tick.validation
+        if (validation != null && uri != null) {
+            val mediaId = validation.key.mediaId
+            gateValidationJob = scope.launch(Dispatchers.IO) {
+                val settled = try {
+                    // Read-only peek, never verifiedSavedUri: this check
+                    // is speculative and may be superseded mid-flight,
+                    // and cancellation cannot stop a non-suspending
+                    // prune already running — which could delete a
+                    // replacement record for the same id.
+                    Downloads.hasVerifiedSave(mediaId) ||
+                        SmartTrackBuffer.hasCopy(mediaId) ||
+                        AudioCache.isFullyCached(uri)
+                } catch (e: CancellationException) {
+                    // Record the attempt so the item is not left believing a
+                    // check is still running; a superseded token is dropped
+                    // by the cache without touching the new item's state.
+                    currentSettledCache.complete(validation, settled = false)
+                    throw e
+                } catch (e: Exception) {
+                    // A failed check is an unsettled answer, not a crash on
+                    // the ticker's behalf: the throttle spaces the retry.
+                    TrackLog.w(
+                        "BitChord",
+                        "next-song settled check failed for $mediaId: ${e.message}",
+                        about = mediaId,
+                    )
+                    false
+                }
+                // Latched in the cache only; the next main tick publishes
+                // it into currentGateState alongside live remaining/idle,
+                // so an IO answer never overwrites fresher player state.
+                currentSettledCache.complete(validation, settled)
+            }
+        }
+        currentGateState = NextSongCacheGate.currentState(
+            settled = tick.settled,
+            durationMs = exoPlayer.duration,
+            positionMs = exoPlayer.currentPosition,
+            bufferedPositionMs = exoPlayer.bufferedPosition,
+            speed = exoPlayer.playbackParameters.speed,
+            idle = playbackState == Player.STATE_IDLE ||
+                playbackState == Player.STATE_ENDED,
+        )
+    }
+
     private fun driveDirectWindow() {
         val exoPlayer = player ?: return
+        updateCurrentGateState(exoPlayer)
         checkSubstituteLength(exoPlayer)
         val audible = buildSet {
             exoPlayer.currentMediaItem?.mediaId?.let(::add)
@@ -8335,7 +8481,18 @@ class PlaybackService : MediaLibraryService() {
         if (SystemClock.elapsedRealtime() - lastSeekAt < SEEK_SETTLE_MS) return
         val current = exoPlayer.currentMediaItem ?: return
         val nextIndex = exoPlayer.nextMediaItemIndex
-        if (nextIndex == C.INDEX_UNSET) return
+        // Repeat-one's next is the playing song; opening a direct window
+        // for it would read ahead into the entry the player already holds.
+        if (!NextSongCacheGate.hasNextTrack(
+                currentIndex = exoPlayer.currentMediaItemIndex,
+                nextIndex = nextIndex,
+                repeatOne = exoPlayer.repeatMode == Player.REPEAT_MODE_ONE,
+            )
+        ) {
+            // Drop any direct read-ahead started for the pre-toggle target.
+            AudioCache.cancelDirect()
+            return
+        }
         val next = exoPlayer.getMediaItemAt(nextIndex)
         if (MusicOnlyPlayback.wants(next)) return
         val duration = exoPlayer.duration
