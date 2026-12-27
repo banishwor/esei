@@ -752,6 +752,26 @@ object AppSettings {
     val videoGuideState = MutableStateFlow(VideoGuideState.DONE)
 
     /**
+     * The watch queue's listen-only latch, persisted so killing the
+     * app (or rebooting) after "Listen only" / closing the PiP does
+     * not bring the picture back and pause auto-save again on the
+     * restored queue. Stored as the latch's name; the state machine
+     * that reads and writes it is MusicOnlyPlayback's WatchContext.
+     */
+    val watchLatch = MutableStateFlow("NONE")
+
+    /** The persisted latch, or null before [init] has read it. */
+    fun watchLatchOrNull(): String? =
+        if (this::prefs.isInitialized) watchLatch.value else null
+
+    fun setWatchLatch(value: String) {
+        watchLatch.value = value
+        if (this::prefs.isInitialized) {
+            prefs.edit().putString(KEY_WATCH_LATCH, value).apply()
+        }
+    }
+
+    /**
      * Whether [animatedCanvas] is allowed to actually stream on a metered
      * connection, as distinct from the switch that turns the feature off
      * altogether.
@@ -1428,6 +1448,7 @@ object AppSettings {
         animatedCanvas.value = prefs.getBoolean(KEY_ANIMATED_CANVAS, true)
         disableArtistVideo.value = prefs.getBoolean(KEY_DISABLE_ARTIST_VIDEO, false)
         videoTabEnabled.value = prefs.getBoolean(KEY_VIDEO_TAB_ENABLED, false)
+        watchLatch.value = prefs.getString(KEY_WATCH_LATCH, "NONE") ?: "NONE"
         // Derived once and stored, so fresh-vs-update is decided by
         // the install that first ran this build, not re-guessed on
         // every launch. A toggle ever touched cancels the guide.
@@ -3037,6 +3058,7 @@ object AppSettings {
     private const val KEY_DISABLE_ARTIST_VIDEO = "disable_artist_video"
     private const val KEY_VIDEO_TAB_ENABLED = "video_tab_enabled"
     private const val KEY_VIDEO_GUIDE_STATE = "video_guide_state"
+    private const val KEY_WATCH_LATCH = "watch_latch"
     private const val KEY_CANVAS_OVER_CELLULAR = "canvas_over_cellular"
     private const val KEY_DISABLE_SPOTIFY_CANVAS = "disable_spotify_canvas"
     private const val KEY_SPOTIFY_CANVAS_AUTO_HIDE = "spotify_canvas_auto_hide"

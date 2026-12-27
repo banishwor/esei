@@ -174,6 +174,59 @@ class PresentationMenuTest {
     }
 
     @Test
+    fun `listen only latch survives process death on the restored queue`() {
+        // Kill/reboot after Listen only: the persisted latch
+        // restores converted, and the restored watch rows must
+        // not reactivate the watch context off their marker —
+        // picture stays off, auto-save keeps applying.
+        val restored = WatchContext.restored(
+            WatchContext().enter().listenOnly().latch(),
+        )
+        val current = restored.onCurrent(isWatchRow = true)
+        assertFalse(current.active)
+        assertTrue(current.converted)
+        // Up-next rows stay converted too.
+        assertTrue(current.onCurrent(isWatchRow = true).converted)
+        // Deliberately tapping a video to watch is still the way back.
+        assertTrue(current.enter().active)
+        assertFalse(current.enter().converted)
+    }
+
+    @Test
+    fun `pip close latch restores converted like listen only`() {
+        val restored = WatchContext.restored(WatchContext().enter().closePip().latch())
+        val current = restored.onCurrent(isWatchRow = true)
+        assertFalse(current.active)
+        assertTrue(current.converted)
+    }
+
+    @Test
+    fun `no latch restores the watch context and a stale latch clears off queue`() {
+        // Killed while watching: no latch, restored watch rows
+        // re-enter as before.
+        assertTrue(
+            WatchContext.restored(WatchLatch.NONE)
+                .onCurrent(isWatchRow = true).active,
+        )
+        // A stale converted latch whose queue is gone: the first
+        // non-watch row clears it, so ordinary listening is
+        // never converted by leftovers.
+        val cleared = WatchContext.restored(WatchLatch.CONVERTED)
+            .onCurrent(isWatchRow = false)
+        assertFalse(cleared.converted)
+        assertEquals(WatchLatch.NONE, cleared.latch())
+        // Mode-flip suppression persists without converting.
+        val suppressed = WatchContext.restored(
+            WatchContext().enter().modeChanged().latch(),
+        ).onCurrent(isWatchRow = true)
+        assertFalse(suppressed.active)
+        assertFalse(suppressed.converted)
+        // Unknown stored values restore as no latch.
+        assertEquals(WatchLatch.NONE, WatchLatch.fromName("bogus"))
+        assertEquals(WatchLatch.NONE, WatchLatch.fromName(null))
+    }
+
+    @Test
     fun `let go returns the track to the mode without hiding it`() {
         val letGo = PictureOverrides().watch("v").letGo("v")
         assertFalse(letGo.showsPicture("v", musicOnlyActive = true))
