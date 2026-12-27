@@ -1,0 +1,201 @@
+package com.music.bitchord.download
+
+import com.music.bitchord.data.model.PlaybackSourceType
+import com.music.bitchord.data.model.Song
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * S3: auto-save respects cancel/delete (audit B1+B2), deterministically
+ * like [AutoSaveSessionTest]. A 10s track crosses half at 5s of sampled
+ * listening; each tick advances the clock 1s.
+ */
+class AutoSaveDeclinedTest {
+
+    private var nowMs = 0L
+    private val persistedDeclined = mutableListOf<Set<String>>()
+    private val enqueued = mutableListOf<String>()
+    private lateinit var session: AutoSaveSession
+
+    private fun newSession(
+        totals: MutableMap<String, Long> = mutableMapOf(),
+        declined: MutableSet<String> = mutableSetOf(),
+    ) {
+        nowMs = 0L
+        persistedDeclined.clear()
+        enqueued.clear()
+        lateinit var created: AutoSaveSession
+        created = AutoSaveSession(
+            totals = totals,
+            durations = mutableMapOf("v" to 10_000L),
+            declined = declined,
+            persist = { persistedDeclined += created.declined.toSet() },
+        )
+        session = created
+    }
+
+    private fun song(id: String, source: PlaybackSourceType = PlaybackSourceType.SEARCH) = Song(
+        videoId = id,
+        title = "Title $id",
+        artist = "Artist",
+        thumbnailUrl = null,
+        durationText = "0:10",
+        isVideo = true,
+        playbackSourceType = source,
+    )
+
+    private fun tick(song: Song, converted: Boolean = false) {
+        session.onSample(
+            song,
+            durationMs = 10_000L,
+            unbounded = false,
+            nowMs = nowMs,
+            listenOnlyConverted = converted,
+        )?.let { enqueued += it.videoId }
+    }
+
+    /** Start [song] under the sampler, then tick [seconds] of listening. */
+    private fun play(song: Song, seconds: Int, converted: Boolean = false) {
+        tick(song, converted)
+        repeat(seconds) {
+            nowMs += 1_000L
+            tick(song, converted)
+        }
+    }
+
+    @Test
+    fun cancelWhilePlayingPastHalfNeverReEnqueuesAcrossTicks() {
+        newSession()
+        val heard = song("v")
+
+        play(heard, seconds = 5)
+        assertEquals(listOf("v"), enqueued)
+
+        // The listener cancels in the manager. Every later tick of
+        // this sitting — and the banked total — must stay quiet.
+        session.decline("v")
+        assertNull(session.progress)
+        play(heard, seconds = 5)
+        session.onStopped()
+        assertEquals(listOf("v"), enqueued)
+        assertTrue(session.totals.isEmpty())
+        assertEquals(setOf("v"), persistedDeclined.last())
+    }
+
+    @Test
+    fun deleteUndoneByReplayNoLongerHappens() {
+        // Banked listening past half is what used to re-download a
+        // deleted save on the first replay tick.
+        newSession(totals = mutableMapOf("v" to 8_000L))
+        session.decline("v")
+        assertTrue(session.totals.isEmpty())
+
+        play(song("v"), seconds = 9)
+        session.onStopped()
+        assertTrue(enqueued.isEmpty())
+        assertNull(session.progress)
+        assertTrue(session.totals.isEmpty())
+    }
+
+    @Test
+    fun declinedSurvivesAsPersistedStateAndBlocksConversion() {
+        newSession(declined = mutableSetOf("v"))
+        val watched = song("v", PlaybackSourceType.VIDEO)
+
+        play(watched, seconds = 8)
+        assertNull(
+            session.convertNow(watched, durationMs = 10_000L, unbounded = false, nowMs = nowMs),
+        )
+        nowMs += 1_000L
+        tick(watched, converted = true)
+        assertTrue(enqueued.isEmpty())
+        assertNull(session.progress)
+    }
+
+    @Test
+    fun manualAskLiftsTheRefusalAndAFreshHalfSavesAgain() {
+        newSession()
+        val heard = song("v")
+
+        session.decline("v")
+        play(heard, seconds = 8)
+        session.onStopped()
+        assertTrue(enqueued.isEmpty())
+        // Listening while declined banked nothing.
+        assertTrue(session.totals.isEmpty())
+
+        session.forgive("v")
+        play(heard, seconds = 4)
+        assertTrue(enqueued.isEmpty())
+        nowMs += 1_000L
+        tick(heard)
+        assertEquals(listOf("v"), enqueued)
+    }
+
+    @Test
+    fun evictionDiscountsBankedTotalsWithoutDeclining() {
+        newSession(totals = mutableMapOf("v" to 8_000L))
+        session.discount("v")
+        assertTrue(session.declined.isEmpty())
+        assertTrue(session.totals.isEmpty())
+
+        // No instant fight on replay: a fresh honest half is needed,
+        // and then the ordinary rule saves it again.
+        val heard = song("v")
+        play(heard, seconds = 4)
+        assertTrue(enqueued.isEmpty())
+        nowMs += 1_000L
+        tick(heard)
+        assertEquals(listOf("v"), enqueued)
+    }
+
+    @Test
+    fun evictionWhilePlayingRestartsTheSitting() {
+        newSession()
+        val heard = song("v")
+
+        play(heard, seconds = 4)
+        session.discount("v")
+        assertEquals(0L, session.progress?.heardMs)
+        play(heard, seconds = 4)
+        assertTrue(enqueued.isEmpty())
+        nowMs += 1_000L
+        tick(heard)
+        assertEquals(listOf("v"), enqueued)
+    }
+
+    @Test
+    fun failedSaveIsNotReEnqueuedEveryTick() {
+        newSession()
+        val heard = song("v")
+
+        play(heard, seconds = 5)
+        assertEquals(listOf("v"), enqueued)
+
+        // The download failed; dismissing its row changes nothing in
+        // the session, and no later tick of this sitting asks again.
+        session.noteSaveFailed("v")
+        play(heard, seconds = 5)
+        session.onStopped()
+        // A pause/resume of the same track does not retry either.
+        play(heard, seconds = 5)
+        assertEquals(listOf("v"), enqueued)
+
+        // Playback moving to another track clears the memory: coming
+        // back to "v" past halfway may try once more.
+        play(song("u"), seconds = 1)
+        play(heard, seconds = 1)
+        assertEquals(listOf("v", "v"), enqueued)
+    }
+
+    @Test
+    fun decliningOneTrackLeavesOthersSavingNormally() {
+        newSession()
+        session.decline("v")
+
+        play(song("u"), seconds = 5)
+        assertEquals(listOf("u"), enqueued)
+    }
+}

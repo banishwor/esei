@@ -293,9 +293,19 @@ object Downloads {
      * @param from what release this track was asked for as part of, when it was
      *   one of many. Carried no further than [DownloadSession], which is the
      *   only thing that has to say *why* forty tracks are in the queue.
+     * @param askedByAutoSave true only for [AutoSave]'s own ask. Every
+     *   other caller is the listener asking by hand, which lifts any
+     *   earlier refusal of the track (see [AutoSave.onManualAsk]) —
+     *   auto-save's ask must never lift its own refusal.
      */
-    fun enqueue(context: Context, song: Song, from: String? = null) {
+    fun enqueue(
+        context: Context,
+        song: Song,
+        from: String? = null,
+        askedByAutoSave: Boolean = false,
+    ) {
         val id = song.videoId
+        if (!askedByAutoSave) AutoSave.onManualAsk(context, id)
         // A copy straight out of the song cache spends no data, so the Wi-Fi
         // rule has nothing to say about it.
         if (!AppSettings.downloadsAllowedNow && !servableFromCache(id)) {
@@ -379,8 +389,13 @@ object Downloads {
      * track being dequeued and its job existing: a cancel landing in that
      * window finds no job to stop, but [onRunning] then finds the id it was
      * told to run is no longer wanted, and stops it on arrival.
+     *
+     * A cancel is the listener refusing the track, so auto-save is told
+     * ([AutoSave.onDeclined]): without that, a track cancelled while it
+     * plays past halfway is re-enqueued on the very next sampler tick.
      */
-    fun cancel(videoId: String) {
+    fun cancel(context: Context, videoId: String) {
+        AutoSave.onDeclined(context, videoId)
         val job = synchronized(lock) {
             pending.remove(videoId)
             if (videoId !in running) return@synchronized null
@@ -576,11 +591,25 @@ object Downloads {
         return null
     }
 
-    /** Delete the file saved for [videoId] and forget it. */
-    suspend fun delete(context: Context, videoId: String): Boolean = withContext(Dispatchers.IO) {
+    /**
+     * Delete the file saved for [videoId] and forget it.
+     *
+     * [userInitiated] separates the listener deleting a save — a
+     * refusal auto-save must honour ([AutoSave.onDeclined]), or the
+     * banked listening re-downloads it on the next replay — from the
+     * storage cap removing one, which only discounts the banked total
+     * ([AutoSave.onEvicted]) so a fresh honest half can earn it back.
+     */
+    suspend fun delete(
+        context: Context,
+        videoId: String,
+        userInitiated: Boolean = true,
+    ): Boolean = withContext(Dispatchers.IO) {
         val uri = _saved.value[videoId]?.toUri() ?: return@withContext false
         val deleted = DownloadStore.delete(context, uri)
         forget(videoId)
+        if (userInitiated) AutoSave.onDeclined(context, videoId)
+        else AutoSave.onEvicted(context, videoId)
         deleted
     }
 

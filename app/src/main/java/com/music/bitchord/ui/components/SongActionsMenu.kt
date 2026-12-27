@@ -576,7 +576,7 @@ private fun DownloadRow(song: Song, palette: ArtworkPalette, isOffline: Boolean,
             label = stringResource(R.string.queued),
             value = stringResource(R.string.cancel),
             accent = palette.accent,
-        ) { Downloads.cancel(song.videoId) }
+        ) { Downloads.cancel(context, song.videoId) }
 
         is DownloadState.Running -> ActionRow(
             icon = SfIcons.Download,
@@ -586,7 +586,7 @@ private fun DownloadRow(song: Song, palette: ArtworkPalette, isOffline: Boolean,
             value = if (state.fraction > 0f) "${(state.fraction * 100).toInt()}%" else null,
             tint = palette.accent,
             accent = palette.accent,
-        ) { Downloads.cancel(song.videoId) }
+        ) { Downloads.cancel(context, song.videoId) }
 
         is DownloadState.Failed -> ActionRow(
             icon = SfIcons.ErrorOutline,

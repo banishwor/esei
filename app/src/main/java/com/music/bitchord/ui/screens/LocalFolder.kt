@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -1018,6 +1019,7 @@ private fun AutoSaveRow(entry: AutoSaveEntry, palette: ArtworkPalette) {
  */
 @Composable
 private fun RowDownloadButton(song: Song, palette: ArtworkPalette, onDownload: () -> Unit) {
+    val context = LocalContext.current
     val active by Downloads.active.collectAsStateWithLifecycle()
     val saved by Downloads.saved.collectAsStateWithLifecycle()
     val state = active[song.videoId]
@@ -1028,7 +1030,7 @@ private fun RowDownloadButton(song: Song, palette: ArtworkPalette, onDownload: (
             .clip(CircleShape)
             .clickable(enabled = !done) {
                 when (state) {
-                    is DownloadState.Queued, is DownloadState.Running -> Downloads.cancel(song.videoId)
+                    is DownloadState.Queued, is DownloadState.Running -> Downloads.cancel(context, song.videoId)
                     else -> onDownload()
                 }
             },
