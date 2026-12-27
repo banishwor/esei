@@ -5,6 +5,7 @@ import androidx.compose.ui.unit.IntSize
 import com.music.bitchord.data.VideoGuide
 import com.music.bitchord.data.VideoGuideState
 import com.music.bitchord.data.VideoGuideStep
+import com.music.bitchord.ui.components.guideCaptionY
 import com.music.bitchord.ui.components.guideTargetReachable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -270,6 +271,34 @@ class VideoGuideTest {
         assertFalse(guideTargetReachable(null, overlay))
         // Overlay not measured yet: never claim reachable.
         assertFalse(guideTargetReachable(Rect(40f, 300f, 1040f, 420f), IntSize.Zero))
+    }
+
+    @Test
+    fun captionStaysVisibleInShortSplitScreenAndFont130() {
+        // Lucy's case (#65): 800px-high split-screen overlay,
+        // target y=640-745 — the old fixed midpoint put the
+        // caption at y=801, offscreen. Caption must sit fully
+        // inside the window (above the target here).
+        val target = Rect(40f, 640f, 1040f, 745f)
+        for (captionH in listOf(120, 190, 260)) { // 260 ~ font130
+            val y = guideCaptionY(target, overlayHeightPx = 800, captionHeightPx = captionH)
+            assertTrue("y=$y h=$captionH", y >= 24f)
+            assertTrue("y=$y h=$captionH", y + captionH <= 800f - 24f)
+        }
+        // Landscape-short window, target mid-screen: neither side
+        // fully fits a tall caption — still clamped visible.
+        val mid = Rect(40f, 220f, 1040f, 320f)
+        val yMid = guideCaptionY(mid, overlayHeightPx = 540, captionHeightPx = 260)
+        assertTrue(yMid >= 24f && yMid + 260 <= 540f - 24f)
+        // Roomy window: below a top target, above a bottom one.
+        val top = Rect(40f, 100f, 1040f, 220f)
+        assertEquals(276f, guideCaptionY(top, 2400, 190), 0.01f)
+        val bottom = Rect(40f, 2100f, 1040f, 2220f)
+        assertEquals(1854f, guideCaptionY(bottom, 2400, 190), 0.01f)
+        // Caption taller than the window pins to the top margin,
+        // never offscreen; unmeasured window falls back safely.
+        assertEquals(24f, guideCaptionY(mid, 300, 400), 0.01f)
+        assertEquals(24f, guideCaptionY(mid, 0, 190), 0.01f)
     }
 
     @Test

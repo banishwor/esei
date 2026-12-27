@@ -70,6 +70,38 @@ internal fun guideTargetReachable(
 }
 
 /**
+ * Caption Y (overlay-local px) from the actual window height and
+ * the measured caption height — never a fixed midpoint: in a
+ * short split-screen window a fixed guess put the caption below
+ * the fold while the spotlight stayed reachable (Lucy, #65).
+ * Below the target when it fully fits there, above when it fully
+ * fits there, otherwise whichever side has more room, clamped
+ * inside [marginPx, height - marginPx - captionHeight] so the
+ * whole caption stays visible; a caption taller than the window
+ * pins to the top margin (readable start, never offscreen).
+ */
+internal fun guideCaptionY(
+    localTarget: Rect,
+    overlayHeightPx: Int,
+    captionHeightPx: Int,
+    marginPx: Float = 24f,
+    gapPx: Float = 56f,
+): Float {
+    if (overlayHeightPx <= 0) return marginPx
+    val height = overlayHeightPx.toFloat()
+    val caption = captionHeightPx.coerceAtLeast(0).toFloat()
+    val maxY = (height - marginPx - caption).coerceAtLeast(marginPx)
+    val belowY = localTarget.bottom + gapPx
+    if (belowY + caption <= height - marginPx) return belowY.coerceIn(marginPx, maxY)
+    val aboveY = localTarget.top - gapPx - caption
+    if (aboveY >= marginPx) return aboveY.coerceIn(marginPx, maxY)
+    val roomBelow = height - marginPx - belowY
+    val roomAbove = localTarget.top - gapPx - marginPx
+    val preferred = if (roomBelow >= roomAbove) belowY else aboveY
+    return preferred.coerceIn(marginPx, maxY)
+}
+
+/**
  * Focus mode for the Video guide walkthrough (Bani, 26 Dec 2026):
  * the whole screen greys out except [target] (window coordinates),
  * a hand tap animates on it, and every touch is swallowed except a
@@ -106,6 +138,7 @@ fun VideoGuideFocusOverlay(
     // only a target settled unreachable does. The guide stays
     // compulsory; it just cannot dead-end on a bounds failure.
     var overlaySize by remember { mutableStateOf(IntSize.Zero) }
+    var captionHeightPx by remember(caption) { mutableStateOf(0) }
     val reachable = guideTargetReachable(target?.translate(-origin), overlaySize)
     var recovery by remember { mutableStateOf(false) }
     LaunchedEffect(target, overlaySize) {
@@ -197,18 +230,27 @@ fun VideoGuideFocusOverlay(
                         shadowElevation = 8f
                     },
             )
-            // Caption clear of the target: below it when it sits in
-            // the top half, above it otherwise.
-            val captionBelow = local.center.y < 900f
+            // Caption clear of the target, placed by the actual
+            // window height and its own measured height (font130
+            // included) and clamped inside safe bounds, so a
+            // short split-screen/landscape window can never push
+            // it offscreen (Lucy, #65). Until first measure, a
+            // conservative estimate stands in for one frame.
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 shadowElevation = 8.dp,
                 modifier = Modifier
+                    .onSizeChanged { captionHeightPx = it.height }
                     .offset {
-                        val y = if (captionBelow) local.bottom + 56f else local.top - 190f
-                        IntOffset(0, y.roundToInt().coerceAtLeast(0))
+                        val y = guideCaptionY(
+                            localTarget = local,
+                            overlayHeightPx = overlaySize.height,
+                            captionHeightPx =
+                                if (captionHeightPx > 0) captionHeightPx else 190,
+                        )
+                        IntOffset(0, y.roundToInt())
                     }
                     .padding(horizontal = 24.dp)
                     .widthIn(max = 420.dp)
