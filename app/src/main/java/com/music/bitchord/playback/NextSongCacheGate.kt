@@ -105,6 +105,36 @@ internal object NextSongCacheGate {
             get() = currentIdle || currentBufferedAheadMs >= IDLE_BUFFER_AHEAD_MS
     }
 
+    /**
+     * The live [CurrentState] for one tick, composed from player properties
+     * alone. [settled] arrives already decided — latched storage, a local
+     * scheme, or [bufferedToEnd] — by [CurrentSettledCache]; everything
+     * else here is arithmetic on duration/position/buffered/state, which
+     * is why it can be recomposed every tick, paused or idle included,
+     * with no storage access. Unknown duration (the player's unset value
+     * included) leaves [CurrentState.remainingMs] null rather than
+     * guessing a transition time.
+     */
+    fun currentState(
+        settled: Boolean,
+        durationMs: Long,
+        positionMs: Long,
+        bufferedPositionMs: Long,
+        speed: Float,
+        idle: Boolean,
+    ): CurrentState = CurrentState(
+        settled = settled,
+        remainingMs = if (durationMs > 0L) {
+            ((durationMs - positionMs) / speed.coerceAtLeast(MIN_SPEED))
+                .toLong()
+                .coerceAtLeast(0L)
+        } else {
+            null
+        },
+        bufferedAheadMs = (bufferedPositionMs - positionMs).coerceAtLeast(0L),
+        idle = idle,
+    )
+
     fun decide(inputs: Inputs): Decision = when {
         inputs.nextAlreadyWhole -> Decision.SKIP_ALREADY_WHOLE
         inputs.nearTransition -> Decision.FETCH_WHOLE
@@ -153,6 +183,9 @@ internal object NextSongCacheGate {
         minOf(MAX_WHOLE_BYTES, (cacheLimitBytes / 4).coerceAtLeast(0L))
 
     private const val END_SLACK_MS = 1_000L
+
+    /** Floor on playback speed when dividing out the time to the transition. */
+    private const val MIN_SPEED = 0.25f
 
     /** Inside this of the end, the next song wins the connection. */
     const val NEAR_TRANSITION_MS = 45_000L
