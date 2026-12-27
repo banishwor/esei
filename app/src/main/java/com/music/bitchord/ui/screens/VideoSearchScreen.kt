@@ -124,8 +124,11 @@ fun VideoSearchScreen(
             ) {
                 CircularProgressIndicator()
             }
+            // A failed search is not an empty one: say the
+            // connection failed, never "No results" — the user
+            // would think nothing exists (RC must-fix, 27 Dec 2026).
             search.failed -> MessageState(
-                message = stringResource(R.string.no_results),
+                message = stringResource(R.string.video_connection_failed),
                 actionLabel = stringResource(R.string.retry),
                 onAction = { onSubmit(search.query) },
             )

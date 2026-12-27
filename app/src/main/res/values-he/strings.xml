@@ -241,7 +241,7 @@
     <string name="lock_screen_player_permission">מתן גישה</string>
     <string name="lock_screen_player_permission_subtitle">נדרשת ההרשאה \"הצגה מעל אפליקציות אחרות\" כדי להופיע כשהמסך כבה</string>
     <string name="lock_screen_flashlight">פנס</string>
-    <string name="lock_screen_open_app">פתיחת BitChord</string>
+    <string name="lock_screen_open_app">פתיחת Esei</string>
     <string name="lock_screen">מסך נעילה</string>
     <string name="lock_screen_footer">הנגן מוצג מעל מסך הנעילה של הטלפון במקום להחליף אותו, כך שקוד ה-PIN, קו ביטול הנעילה וטביעת האצבע ממשיכים להגן על הטלפון. מחליקים למעלה או לוחצים על \"חזרה\" כדי להגיע אליו.</string>
     <string name="lock_screen_when_paused">הצגה גם בהשהיה</string>
@@ -254,7 +254,7 @@
     <string name="lock_screen_animated_artwork_subtitle">מנגן Canvas ועטיפות מונפשות במסך הנעילה. Spotify Canvas ממלא את המסך</string>
     <string name="lock_screen_tall_artwork">עטיפה גבוהה</string>
     <string name="lock_screen_tall_artwork_subtitle">חותך עטיפות סטטיות למסגרת גבוהה של 3:4 במקום ריבוע</string>
-    <string name="lock_screen_quick_actions">כפתורי פנס ו-BitChord</string>
+    <string name="lock_screen_quick_actions">כפתורי פנס ו-Esei</string>
     <string name="lock_screen_quick_actions_subtitle">שני הכפתורים העגולים מתחת לנגן: הפנס, וכפתור שמבטל את הנעילה ופותח את האפליקציה</string>
     <string name="lock_screen_keep_awake">השארת המסך דלוק</string>
     <string name="lock_screen_keep_awake_subtitle">מונע מהמסך לכבות בזמן שהנגן מוצג. צורך יותר סוללה</string>
@@ -1865,11 +1865,11 @@
     <string name="video_tab">Video tab</string>
     <string name="video_tab_subtitle">Off brings back the classic Radio tab and hides Video</string>
     <string name="video_guide_title">Watch videos in Esei?</string>
-    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now — turn it on in Settings whenever you like.</string>
+    <string name="video_guide_body">Esei has a Video tab for watching, YouTube-style. It is off for now. Turning it on replaces the Radio tab — Radio stays as a card in Explore. Show me walks you to the switch; Skip and we will not ask again.</string>
     <string name="video_guide_show_me">Show me</string>
     <string name="video_guide_skip">Skip</string>
     <string name="video_guide_settings_hint">Turn the Video tab switch on once to continue. You can turn it off right after — the final choice is yours.</string>
-    <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on — Show me points at the switch that controls it.</string>
+    <string name="video_guide_body_already_on">Esei has a Video tab for watching, YouTube-style. Yours is already on, so Video has replaced the Radio tab — Radio stays as a card in Explore. Show me walks you to the switch that controls it; Skip and we will not ask again.</string>
     <string name="video_guide_settings_hint_already_on">Your Video tab is already on. Toggle this switch once to continue — you can set it back right after, the final choice is yours.</string>
     <string name="video_guide_replay">Replay Video guide</string>
     <string name="video_guide_replay_subtitle">Show the Video tab guide again on Home</string>
