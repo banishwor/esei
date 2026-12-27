@@ -1423,7 +1423,7 @@ object AudioCache {
      * is left alone, and a different one replaces it outright, since on a run
      * of skips only wherever the listener actually lands is worth chasing.
      */
-    fun prefetchQueue(
+    internal fun prefetchQueue(
         upcoming: List<Upcoming>,
         currentState: () -> NextSongCacheGate.CurrentState = {
             NextSongCacheGate.CurrentState(settled = true)
