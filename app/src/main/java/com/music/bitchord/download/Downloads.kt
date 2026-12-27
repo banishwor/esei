@@ -393,14 +393,28 @@ object Downloads {
      * A cancel is the listener refusing the track, so auto-save is told
      * ([AutoSave.onDeclined]): without that, a track cancelled while it
      * plays past halfway is re-enqueued on the very next sampler tick.
+     *
+     * Only a track with work to stop can be refused this way. A settled
+     * row — an earlier failure still sitting in [active] — is not being
+     * cancelled by a Cancel-all aimed at what is in flight, so it must
+     * not be declined, cleared or forgotten here: doing so would erase
+     * its banked listening and mark it permanently refused for a tap
+     * that was never about it.
      */
     fun cancel(context: Context, videoId: String) {
-        AutoSave.onDeclined(context, videoId)
-        val job = synchronized(lock) {
-            pending.remove(videoId)
-            if (videoId !in running) return@synchronized null
-            running.remove(videoId)
+        val (hadWork, job) = synchronized(lock) {
+            val queued = pending.remove(videoId) != null
+            // In [running] with a null job is still work: the gap between
+            // a worker claiming the track and its job existing.
+            val claimed = videoId in running
+            val runningJob = if (claimed) running.remove(videoId) else null
+            (queued || claimed) to runningJob
         }
+        if (!hadWork) return
+        // Declined before the row leaves [active]: while it still reads
+        // Queued/Running no sampler tick can re-enqueue it, and once it
+        // goes the refusal is already recorded.
+        AutoSave.onDeclined(context, videoId)
         job?.cancel()
         clear(videoId)
         // A download the user called off is not something they need reminding to
@@ -2031,6 +2045,17 @@ internal const val SERVICE_START_GRACE_MS = 15_000L
  */
 internal fun shouldSkipRecovery(serviceAlive: Boolean, requestedAtMs: Long, nowMs: Long): Boolean =
     serviceAlive || (requestedAtMs > 0L && nowMs - requestedAtMs in 0 until SERVICE_START_GRACE_MS)
+
+/**
+ * The ids a Cancel-all may act on: only what is still going. A settled
+ * row (a failure) is not being cancelled, and cancelling it would
+ * decline it in auto-save and erase its banked listening — the in-app
+ * Cancel all already excludes settled rows for the same reason.
+ */
+internal fun cancellableDownloadIds(active: Map<String, DownloadState>): List<String> =
+    active.entries
+        .filter { it.value is DownloadState.Queued || it.value is DownloadState.Running }
+        .map { it.key }
 
 /**
  * The badge of the stored offline package, not of the manifest it was fetched as.

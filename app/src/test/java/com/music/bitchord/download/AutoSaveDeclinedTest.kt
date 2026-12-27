@@ -16,6 +16,7 @@ class AutoSaveDeclinedTest {
 
     private var nowMs = 0L
     private val persistedDeclined = mutableListOf<Set<String>>()
+    private val persistedTotals = mutableListOf<Map<String, Long>>()
     private val enqueued = mutableListOf<String>()
     private lateinit var session: AutoSaveSession
 
@@ -25,13 +26,17 @@ class AutoSaveDeclinedTest {
     ) {
         nowMs = 0L
         persistedDeclined.clear()
+        persistedTotals.clear()
         enqueued.clear()
         lateinit var created: AutoSaveSession
         created = AutoSaveSession(
             totals = totals,
             durations = mutableMapOf("v" to 10_000L),
             declined = declined,
-            persist = { persistedDeclined += created.declined.toSet() },
+            persist = {
+                persistedDeclined += created.declined.toSet()
+                persistedTotals += created.totals.toMap()
+            },
         )
         session = created
     }
@@ -236,6 +241,38 @@ class AutoSaveDeclinedTest {
         nowMs += 1_000L
         tick(heard)
         assertEquals(listOf("v"), enqueued)
+    }
+
+    @Test
+    fun notificationCancelLeavesSettledFailureUntouchedAcrossReload() {
+        // Synthetic ids, no media: A failed earlier and is settled,
+        // B is running, C is queued. The notification Cancel is aimed
+        // at B/C only; A must not be declined or lose its banked total.
+        newSession(
+            totals = mutableMapOf("a-failed" to 4_000L, "b-running" to 6_000L, "c-queued" to 6_000L),
+        )
+        val active = mapOf(
+            "a-failed" to DownloadState.Failed("connection lost"),
+            "b-running" to DownloadState.Running(0.5f),
+            "c-queued" to DownloadState.Queued,
+        )
+
+        val cancelled = cancellableDownloadIds(active)
+        assertEquals(listOf("b-running", "c-queued"), cancelled)
+        // What Downloads.cancel does for each id with work to stop.
+        cancelled.forEach { session.decline(it) }
+
+        // Reload preferences: a fresh session over only what persist
+        // last wrote, as a restart would read it.
+        val reloaded = AutoSaveSession(
+            totals = persistedTotals.last().toMutableMap(),
+            declined = persistedDeclined.last().toMutableSet(),
+        )
+        assertEquals(4_000L, reloaded.totals["a-failed"])
+        assertTrue("a-failed" !in reloaded.declined)
+        assertEquals(setOf("b-running", "c-queued"), reloaded.declined)
+        assertTrue("b-running" !in reloaded.totals)
+        assertTrue("c-queued" !in reloaded.totals)
     }
 
     @Test

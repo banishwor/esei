@@ -79,7 +79,11 @@ class DownloadService : Service() {
             // Records the id without starting a drain: this request is the user
             // asking for everything in flight to stop.
             supervisor.onStartCommand(startId, drain = false)
-            Downloads.active.value.keys.toList().forEach { Downloads.cancel(this, it) }
+            // Only what is still going, as the in-app Cancel all does:
+            // a settled failure row in the map is not being cancelled,
+            // and cancelling it would decline it in auto-save.
+            cancellableDownloadIds(Downloads.active.value)
+                .forEach { Downloads.cancel(this, it) }
             supervisor.cancelAll()
             return START_NOT_STICKY
         }
