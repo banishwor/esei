@@ -97,7 +97,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import com.music.bitchord.ui.components.IosSwitch
-import com.music.bitchord.ui.components.VideoGuideFocusOverlay
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.material3.Text
@@ -258,9 +257,16 @@ fun SettingsScreen(
     highlightVideoTab: Boolean = false,
     /** Focus step on the main page: only Appearance is live. */
     guideFocusAppearance: Boolean = false,
-    onGuideAppearanceTap: () -> Unit = {},
-    /** Focus overlay tap on the Video row = toggle the switch. */
-    onGuideVideoToggle: () -> Unit = {},
+    /**
+     * Where the guide's live row sits in the window, reported up
+     * so MainActivity can draw the focus overlay above the app
+     * chrome (top bar, tab/mini bars). Drawn from in here, the
+     * overlay sat under that chrome: back/tab/profile/mini stayed
+     * live and ungreyed mid-guide, and in split-screen the row
+     * centre under the bars could never be tapped (audit A1).
+     * Null when no guide step owns a row on this page.
+     */
+    onGuideTargetBounds: (Rect?) -> Unit = {},
     /** Re-arm the Video guide and go Home, where it is offered. */
     onReplayVideoGuide: () -> Unit = {},
 ) {
@@ -549,6 +555,18 @@ fun SettingsScreen(
         } else if (!appearanceScrolled) {
             scrollGuideRowIntoView({ appearanceRowBounds }) { appearanceScrolled = true }
         }
+    }
+    // Report the live row's window bounds for the hoisted
+    // overlay; clear them when the step leaves this page so a
+    // stale rect can never spotlight the wrong place.
+    LaunchedEffect(guideFocusAppearance, highlightVideoTab, appearanceRowBounds, videoTabRowBounds) {
+        onGuideTargetBounds(
+            when {
+                guideFocusAppearance && section == null -> appearanceRowBounds
+                highlightVideoTab && section == SettingsCategory.APPEARANCE -> videoTabRowBounds
+                else -> null
+            },
+        )
     }
     var isFirstSearchComposition by remember { mutableStateOf(true) }
     LaunchedEffect(searchQuery) {
@@ -2566,28 +2584,8 @@ fun SettingsScreen(
         }
     }
 
-    // Focus walkthrough: everything greyed/disabled except the
-    // one live row, hand tap on it, no Skip/Back inside.
-    if (guideFocusAppearance && section == null) {
-        VideoGuideFocusOverlay(
-            target = appearanceRowBounds,
-            caption = stringResource(R.string.video_guide_step_appearance),
-            onTargetTap = onGuideAppearanceTap,
-        )
-    }
-    if (highlightVideoTab && section == SettingsCategory.APPEARANCE) {
-        VideoGuideFocusOverlay(
-            target = videoTabRowBounds,
-            caption = stringResource(
-                if (videoTabEnabled) {
-                    R.string.video_guide_settings_hint_already_on
-                } else {
-                    R.string.video_guide_settings_hint
-                },
-            ),
-            onTargetTap = onGuideVideoToggle,
-        )
-    }
+    // The focus overlay itself is drawn by MainActivity, above
+    // the chrome — see onGuideTargetBounds (audit A1).
 
     if (showDeveloperCard) {
         DeveloperCardSheet(onDismiss = { showDeveloperCard = false })

@@ -208,7 +208,16 @@ main `e26e2b28`).
    paths) + `AppSettings.videoGuideState`; prompt/step wiring
    in `MainActivity`, focus overlay in
    `ui/components/VideoGuideFocus.kt`, row bounds in
-   `SettingsSheet`/`AccountProfileSelector`.
+   `SettingsSheet`/`AccountProfileSelector`. Containment
+   (audit A1/A2, 27 Dec 2026): the Settings-step overlay is
+   drawn by `MainActivity` above the top/tab/mini chrome
+   (`SettingsScreen` only reports row bounds via
+   `onGuideTargetBounds`), and back/tab/profile/mini handlers
+   are gated while the walkthrough runs, so nothing outside
+   the live target is tappable — split-screen included. The
+   prompt waits while an overlay (account selector, sign-in,
+   sheet/menu) is up, Show me clears them, and a stray
+   selector/sign-in mid-walkthrough is cleared by recovery.
 
 ## Files owned by the Video tab (delete these to remove the feature)
 

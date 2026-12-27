@@ -67,7 +67,11 @@ object VideoGuide {
      * Whether the guide may appear right now. The caller supplies
      * the moment — Home, no page pushed over it, nothing playing —
      * and, for a fresh install, the listening totals; an update
-     * needs no totals.
+     * needs no totals. An overlay already up (account selector,
+     * sign-in WebView, a sheet/menu) also holds the prompt: it
+     * waits for a clear screen rather than popping over the
+     * selector, where Show me would start the walkthrough
+     * underneath it (audit A2, 27 Dec 2026).
      */
     fun shouldShow(
         state: VideoGuideState,
@@ -75,8 +79,9 @@ object VideoGuide {
         atNaturalMoment: Boolean,
         totalPlays: Int = 0,
         totalListenedMs: Long = 0L,
+        overlayOpen: Boolean = false,
     ): Boolean {
-        if (!onboardingComplete || !atNaturalMoment) return false
+        if (!onboardingComplete || !atNaturalMoment || overlayOpen) return false
         return when (state) {
             VideoGuideState.PENDING_UPDATE -> true
             VideoGuideState.PENDING_FRESH ->

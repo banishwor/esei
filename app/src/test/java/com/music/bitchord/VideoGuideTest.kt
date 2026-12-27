@@ -111,6 +111,52 @@ class VideoGuideTest {
     }
 
     @Test
+    fun shouldShowWaitsWhileOverlayOpen() {
+        // Account selector / sign-in / sheet up: the prompt waits
+        // for a clear screen, either pending kind (audit A2).
+        assertFalse(
+            VideoGuide.shouldShow(
+                VideoGuideState.PENDING_UPDATE,
+                onboardingComplete = true,
+                atNaturalMoment = true,
+                overlayOpen = true,
+            ),
+        )
+        assertFalse(
+            VideoGuide.shouldShow(
+                VideoGuideState.PENDING_FRESH,
+                onboardingComplete = true,
+                atNaturalMoment = true,
+                totalPlays = 99,
+                overlayOpen = true,
+            ),
+        )
+        // Overlay closed, same moment: offered as before — waiting
+        // is not skipping, nothing is consumed.
+        assertTrue(
+            VideoGuide.shouldShow(
+                VideoGuideState.PENDING_UPDATE,
+                onboardingComplete = true,
+                atNaturalMoment = true,
+                overlayOpen = false,
+            ),
+        )
+    }
+
+    @Test
+    fun focusTargetUnderChromeBarsStillReachableInFullWindowOverlay() {
+        // Split-screen: the row centre sits where the tab/mini
+        // bars draw. The Settings-step overlay is hoisted above
+        // that chrome in MainActivity, so its window is the full
+        // screen and the centre is reachable — the tap lands on
+        // the overlay, not the bars (audit A1). A centre truly
+        // offscreen still falls back to recovery.
+        val overlay = IntSize(1080, 1200)
+        assertTrue(guideTargetReachable(Rect(40f, 1040f, 1040f, 1160f), overlay))
+        assertFalse(guideTargetReachable(Rect(40f, 1300f, 1040f, 1420f), overlay))
+    }
+
+    @Test
     fun replayRearmsGuideFromDone() {
         // Settings replay: a finished/skipped guide is offered
         // again at the next natural moment, never mid-song.
