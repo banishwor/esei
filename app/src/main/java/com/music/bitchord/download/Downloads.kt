@@ -293,9 +293,19 @@ object Downloads {
      * @param from what release this track was asked for as part of, when it was
      *   one of many. Carried no further than [DownloadSession], which is the
      *   only thing that has to say *why* forty tracks are in the queue.
+     * @param askedByAutoSave true only for [AutoSave]'s own ask. Every
+     *   other caller is the listener asking by hand, which lifts any
+     *   earlier refusal of the track (see [AutoSave.onManualAsk]) —
+     *   auto-save's ask must never lift its own refusal.
      */
-    fun enqueue(context: Context, song: Song, from: String? = null) {
+    fun enqueue(
+        context: Context,
+        song: Song,
+        from: String? = null,
+        askedByAutoSave: Boolean = false,
+    ) {
         val id = song.videoId
+        if (!askedByAutoSave) AutoSave.onManualAsk(context, id)
         // A copy straight out of the song cache spends no data, so the Wi-Fi
         // rule has nothing to say about it.
         if (!AppSettings.downloadsAllowedNow && !servableFromCache(id)) {
@@ -379,13 +389,32 @@ object Downloads {
      * track being dequeued and its job existing: a cancel landing in that
      * window finds no job to stop, but [onRunning] then finds the id it was
      * told to run is no longer wanted, and stops it on arrival.
+     *
+     * A cancel is the listener refusing the track, so auto-save is told
+     * ([AutoSave.onDeclined]): without that, a track cancelled while it
+     * plays past halfway is re-enqueued on the very next sampler tick.
+     *
+     * Only a track with work to stop can be refused this way. A settled
+     * row — an earlier failure still sitting in [active] — is not being
+     * cancelled by a Cancel-all aimed at what is in flight, so it must
+     * not be declined, cleared or forgotten here: doing so would erase
+     * its banked listening and mark it permanently refused for a tap
+     * that was never about it.
      */
-    fun cancel(videoId: String) {
-        val job = synchronized(lock) {
-            pending.remove(videoId)
-            if (videoId !in running) return@synchronized null
-            running.remove(videoId)
+    fun cancel(context: Context, videoId: String) {
+        val (hadWork, job) = synchronized(lock) {
+            val queued = pending.remove(videoId) != null
+            // In [running] with a null job is still work: the gap between
+            // a worker claiming the track and its job existing.
+            val claimed = videoId in running
+            val runningJob = if (claimed) running.remove(videoId) else null
+            (queued || claimed) to runningJob
         }
+        if (!hadWork) return
+        // Declined before the row leaves [active]: while it still reads
+        // Queued/Running no sampler tick can re-enqueue it, and once it
+        // goes the refusal is already recorded.
+        AutoSave.onDeclined(context, videoId)
         job?.cancel()
         clear(videoId)
         // A download the user called off is not something they need reminding to
@@ -576,11 +605,25 @@ object Downloads {
         return null
     }
 
-    /** Delete the file saved for [videoId] and forget it. */
-    suspend fun delete(context: Context, videoId: String): Boolean = withContext(Dispatchers.IO) {
+    /**
+     * Delete the file saved for [videoId] and forget it.
+     *
+     * [userInitiated] separates the listener deleting a save — a
+     * refusal auto-save must honour ([AutoSave.onDeclined]), or the
+     * banked listening re-downloads it on the next replay — from the
+     * storage cap removing one, which only discounts the banked total
+     * ([AutoSave.onEvicted]) so a fresh honest half can earn it back.
+     */
+    suspend fun delete(
+        context: Context,
+        videoId: String,
+        userInitiated: Boolean = true,
+    ): Boolean = withContext(Dispatchers.IO) {
         val uri = _saved.value[videoId]?.toUri() ?: return@withContext false
         val deleted = DownloadStore.delete(context, uri)
         forget(videoId)
+        if (userInitiated) AutoSave.onDeclined(context, videoId)
+        else AutoSave.onEvicted(context, videoId)
         deleted
     }
 
@@ -1708,6 +1751,11 @@ object Downloads {
             pendingJobs.remove(videoId)
             persistPendingLocked()
         }
+        // Noted at fail time, before the row exists to be dismissed:
+        // auto-save must not re-enqueue this track on its next tick
+        // just because the failure row was cleared before a tick
+        // ever saw it.
+        AutoSave.onSaveFailed(videoId)
         _active.update { it + (videoId to DownloadState.Failed(reason)) }
         DownloadSession.failed(videoId, reason)
     }
@@ -1850,7 +1898,13 @@ object Downloads {
 
     /** Dropped when the sheet is reopened; a failure is worth showing once. */
     fun dismissFailure(videoId: String) {
-        if (_active.value[videoId] is DownloadState.Failed) clear(videoId)
+        if (_active.value[videoId] is DownloadState.Failed) {
+            // Dismissing the row must not re-arm auto-save's loop:
+            // the failure is noted before the row goes, whether or
+            // not a sampler tick ever saw it.
+            AutoSave.onSaveFailed(videoId)
+            clear(videoId)
+        }
     }
 
     private const val KEY_SAVED = "downloaded_tracks"
@@ -1991,6 +2045,17 @@ internal const val SERVICE_START_GRACE_MS = 15_000L
  */
 internal fun shouldSkipRecovery(serviceAlive: Boolean, requestedAtMs: Long, nowMs: Long): Boolean =
     serviceAlive || (requestedAtMs > 0L && nowMs - requestedAtMs in 0 until SERVICE_START_GRACE_MS)
+
+/**
+ * The ids a Cancel-all may act on: only what is still going. A settled
+ * row (a failure) is not being cancelled, and cancelling it would
+ * decline it in auto-save and erase its banked listening — the in-app
+ * Cancel all already excludes settled rows for the same reason.
+ */
+internal fun cancellableDownloadIds(active: Map<String, DownloadState>): List<String> =
+    active.entries
+        .filter { it.value is DownloadState.Queued || it.value is DownloadState.Running }
+        .map { it.key }
 
 /**
  * The badge of the stored offline package, not of the manifest it was fetched as.

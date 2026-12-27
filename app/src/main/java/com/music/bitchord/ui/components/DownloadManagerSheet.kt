@@ -242,7 +242,7 @@ fun DownloadManagerPage(
                                 // row would drop it from the list, which is the
                                 // one thing this page exists to still be showing.
                                 items.filterNot { it.progress.settled }
-                                    .forEach { Downloads.cancel(it.videoId) }
+                                    .forEach { Downloads.cancel(context, it.videoId) }
                             },
                         ) {
                             Text(stringResource(R.string.cancel_all))
@@ -286,7 +286,7 @@ fun DownloadManagerPage(
         items(items, key = { it.videoId }) { item ->
             DownloadManagerRow(
                 item = item,
-                onCancel = { Downloads.cancel(item.videoId) },
+                onCancel = { Downloads.cancel(context, item.videoId) },
                 onRetry = { Downloads.enqueue(context, item.song, item.from) },
             )
         }

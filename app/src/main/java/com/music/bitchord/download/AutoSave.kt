@@ -10,6 +10,7 @@ import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -72,6 +73,20 @@ import kotlin.math.min
  * gate consulted before enqueue stays only as the download queue's own
  * safety net.
  *
+ * The listener's own no outranks the rule. Cancelling a download or
+ * deleting a save declines the track ([onDeclined]): the refusal is
+ * written down, its banked total is cleared, and nothing banks, shows a
+ * road-to-the-save row or asks again for it — however often it is
+ * replayed — until the listener asks for the download by hand, which
+ * clears the refusal ([onManualAsk]). A save the storage cap removed is
+ * not a refusal ([onEvicted]): only the banked total is discounted, so
+ * the track must earn a fresh honest half before it is saved again
+ * rather than fighting the cap on the first replay tick. And a save
+ * that failed is not retried on the next tick, or the one after the
+ * failure row is dismissed: the failure is remembered for that track
+ * until playback moves to another one, so a dead connection costs one
+ * attempt per track, not one every sampler tick.
+ *
  * The accounting itself lives in [AutoSaveSession], with the clock, the
  * persisted totals and the enqueue decision passed in, so the session
  * rules — banking, the Video refusal, same-track origin switches — are
@@ -83,11 +98,22 @@ object AutoSave {
     private const val PREFS_NAME = "esei_autosave"
     private const val KEY_TOTALS = "listened_totals"
     private const val KEY_DURATIONS = "listened_durations"
+    private const val KEY_DECLINED = "declined_tracks"
 
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = MapSerializer(String.serializer(), Long.serializer())
+    private val declinedSerializer = ListSerializer(String.serializer())
 
     private var session: AutoSaveSession? = null
+
+    /**
+     * A save that failed before the session was ever loaded (no sampler
+     * tick yet this process). Held here and handed to the session when
+     * it loads, so noting a failure never depends on a tick having
+     * happened first — or on the failure row still being there for a
+     * later tick to see.
+     */
+    private var pendingFailedId: String? = null
 
     /** The playing track's road to its save, as the Downloads page draws it. */
     data class Progress(val song: Song, val heardMs: Long, val durationMs: Long)
@@ -125,7 +151,7 @@ object AutoSave {
             listenOnlyConverted = listenOnlyConverted,
         )
         _progress.value = current.progress
-        if (candidate != null) maybeSave(context, candidate)
+        if (candidate != null) maybeSave(context, current, candidate)
     }
 
     /**
@@ -145,7 +171,7 @@ object AutoSave {
             nowMs = System.currentTimeMillis(),
         )
         _progress.value = current.progress
-        if (candidate != null) maybeSave(context, candidate)
+        if (candidate != null) maybeSave(context, current, candidate)
     }
 
     /** Playback stopped or paused: bank whatever this sitting amounted to. */
@@ -155,11 +181,74 @@ object AutoSave {
         _progress.value = null
     }
 
+    /**
+     * The listener called this track's download off, or deleted its
+     * save: auto-save takes the no. Persisted, so a replay tomorrow is
+     * refused the same as a replay on the next tick; only asking for
+     * the download by hand ([onManualAsk]) lifts it.
+     */
+    @Synchronized
+    fun onDeclined(context: Context, videoId: String) {
+        val current = ensureLoaded(context)
+        current.decline(videoId)
+        _progress.value = current.progress
+    }
+
+    /**
+     * The storage cap removed this track's save. That is the cap's
+     * doing, not the listener's refusal, so nothing is declined — the
+     * banked total is discounted and the track earns its next save
+     * with a fresh honest half instead of re-downloading on the first
+     * replay tick and fighting the cap.
+     */
+    @Synchronized
+    fun onEvicted(context: Context, videoId: String) {
+        val current = ensureLoaded(context)
+        current.discount(videoId)
+        _progress.value = current.progress
+    }
+
+    /**
+     * The listener asked for this download by hand: any earlier
+     * refusal of it, and any remembered failure, is theirs to lift.
+     */
+    @Synchronized
+    fun onManualAsk(context: Context, videoId: String) {
+        if (pendingFailedId == videoId) pendingFailedId = null
+        val current = ensureLoaded(context)
+        current.forgive(videoId)
+        _progress.value = current.progress
+    }
+
+    /**
+     * The save of [videoId] just failed, or its failure row is being
+     * dismissed. Noted here, at fail/dismiss time — not left for a
+     * sampler tick to spot the Failed row, because the row can be
+     * dismissed (menu dispose) before any tick sees it, and the next
+     * tick would then re-enqueue against whatever just refused.
+     */
+    @Synchronized
+    fun onSaveFailed(videoId: String) {
+        val current = session
+        if (current != null) {
+            current.noteSaveFailed(videoId)
+        } else {
+            pendingFailedId = videoId
+        }
+    }
+
     /** Ask for the download, if this track has earned one and hasn't got one. */
-    private fun maybeSave(context: Context, song: Song) {
+    private fun maybeSave(context: Context, session: AutoSaveSession, song: Song) {
         val id = song.videoId
         if (id in Downloads.saved.value) return
+        // A failed save is remembered by the session: asking again on
+        // this tick would loop against whatever just refused, and
+        // dismissing the failure row must not re-arm the loop either.
         val state = Downloads.active.value[id]
+        if (state is DownloadState.Failed) {
+            session.noteSaveFailed(id)
+            return
+        }
         if (state is DownloadState.Queued || state is DownloadState.Running) return
         // Refused quietly rather than through [Downloads.enqueue], which
         // would leave a failed row in the manager for a download nobody
@@ -167,7 +256,7 @@ object AutoSave {
         // tick of a later listen.
         if (!AppSettings.downloadsAllowedNow && !Downloads.servableFromCache(id)) return
         Log.d(TAG, "$id listened past halfway; saving it")
-        Downloads.enqueue(context.applicationContext, song)
+        Downloads.enqueue(context.applicationContext, song, askedByAutoSave = true)
     }
 
     private fun ensureLoaded(context: Context): AutoSaveSession {
@@ -180,17 +269,27 @@ object AutoSave {
         val durations = runCatching {
             json.decodeFromString(serializer, loaded.getString(KEY_DURATIONS, null) ?: "{}")
         }.getOrDefault(emptyMap())
+        val declined = runCatching {
+            json.decodeFromString(declinedSerializer, loaded.getString(KEY_DECLINED, null) ?: "[]")
+        }.getOrDefault(emptyList())
         lateinit var created: AutoSaveSession
         created = AutoSaveSession(
             totals = totals.toMutableMap(),
             durations = durations.toMutableMap(),
+            declined = declined.toMutableSet(),
             persist = {
                 loaded.edit()
                     .putString(KEY_TOTALS, json.encodeToString(serializer, created.totals))
                     .putString(KEY_DURATIONS, json.encodeToString(serializer, created.durations))
+                    .putString(
+                        KEY_DECLINED,
+                        json.encodeToString(declinedSerializer, created.declined.toList()),
+                    )
                     .apply()
             },
         )
+        pendingFailedId?.let { created.noteSaveFailed(it) }
+        pendingFailedId = null
         session = created
         return created
     }
@@ -208,6 +307,12 @@ internal class AutoSaveSession(
     val totals: MutableMap<String, Long> = mutableMapOf(),
     /** The length each track was last known to be, for the half of it. */
     val durations: MutableMap<String, Long> = mutableMapOf(),
+    /**
+     * Tracks the listener refused: a cancelled download or a deleted
+     * save. A declined track banks nothing, shows no progress and is
+     * never a save candidate until the listener asks by hand.
+     */
+    val declined: MutableSet<String> = mutableSetOf(),
     private val persist: () -> Unit = {},
 ) {
     /** What the Downloads page should draw now, or null for no row. */
@@ -238,6 +343,21 @@ internal class AutoSaveSession(
      */
     private var pendingWatchedId: String? = null
     private var pendingWatchedMs = 0L
+
+    /**
+     * The track whose last save attempt failed, remembered so the
+     * next tick — and every tick after the failure row is dismissed —
+     * does not ask again. Cleared when playback moves to another
+     * track or the listener asks for the download by hand; a pause
+     * and resume of the same track does not clear it. Not persisted:
+     * a fresh process may try once more.
+     */
+    private var failedId: String? = null
+
+    /** The save asked for [videoId] came back failed; do not loop on it. */
+    fun noteSaveFailed(videoId: String) {
+        failedId = videoId
+    }
     private var currentDurationMs = 0L
 
     /**
@@ -258,6 +378,9 @@ internal class AutoSaveSession(
         nowMs: Long,
         listenOnlyConverted: Boolean = false,
     ): Song? {
+        // Playback has moved on from the track whose save failed: a
+        // later return to it may try once more.
+        if (failedId != null && failedId != song.videoId) failedId = null
         // Conversion is a property of a Video-tab play, not of the track:
         // a Search/Home play is already ordinary listening.
         val converted = listenOnlyConverted && song.isVideoTabOrigin
@@ -276,8 +399,12 @@ internal class AutoSaveSession(
                 // discarded like a Video sitting normally is — and a
                 // track already past halfway earns its save on this
                 // tick, at conversion, not half a track later.
-                sessionMs += (nowMs - lastSampleAt).coerceIn(0L, MAX_STEP_MS)
-                sessionMs += takePendingWatched(song.videoId)
+                // A declined track accrues nothing, conversion included:
+                // its listening is just listening until asked by hand.
+                if (song.videoId !in declined) {
+                    sessionMs += (nowMs - lastSampleAt).coerceIn(0L, MAX_STEP_MS)
+                    sessionMs += takePendingWatched(song.videoId)
+                }
                 lastSampleAt = nowMs
                 currentSong = song
                 currentConverted = true
@@ -305,7 +432,11 @@ internal class AutoSaveSession(
             // the same track or lets it expire — playback moving to
             // another track, or this track arriving from Search/Home,
             // where watched time must never bank toward a save.
-            val redeemed = if (converted) takePendingWatched(song.videoId) else 0L
+            val redeemed = if (converted && song.videoId !in declined) {
+                takePendingWatched(song.videoId)
+            } else {
+                0L
+            }
             if (!converted && (!song.isVideoTabOrigin || song.videoId != pendingWatchedId)) {
                 pendingWatchedId = null
                 pendingWatchedMs = 0L
@@ -329,7 +460,10 @@ internal class AutoSaveSession(
             currentDurationMs = durationMs
         }
         if (step <= 0L) return null
-        sessionMs += step
+        // While declined the sitting does not accrue: otherwise a
+        // manual ask mid-sitting would inherit the declined period's
+        // listening toward progress and the next candidate.
+        if (song.videoId !in declined) sessionMs += step
         publishProgress()
         return saveCandidate()
     }
@@ -345,7 +479,12 @@ internal class AutoSaveSession(
      * usual, and the download door deduplicates the second ask.
      */
     fun convertNow(song: Song, durationMs: Long, unbounded: Boolean, nowMs: Long): Song? {
+        if (failedId != null && failedId != song.videoId) failedId = null
         if (!song.isVideoTabOrigin || song.localUri != null) return null
+        // Conversion is still auto-save asking, and a declined track
+        // has already been refused by the listener. A track whose
+        // save just failed is not asked again here either.
+        if (song.videoId in declined || song.videoId == failedId) return null
         if (currentId == song.videoId) {
             if (currentConverted) return saveCandidate()
             if (currentSong?.isVideoTabOrigin != true) return null
@@ -400,6 +539,65 @@ internal class AutoSaveSession(
     }
 
     /**
+     * The listener refused [videoId] — cancelled its download or
+     * deleted its save. The refusal stands until they ask by hand:
+     * the banked total and any held watched credit go, the sitting
+     * under the sampler restarts from nothing, and nothing banks
+     * toward the track while it is declined.
+     */
+    fun decline(videoId: String) {
+        declined += videoId
+        totals.remove(videoId)
+        if (pendingWatchedId == videoId) {
+            pendingWatchedId = null
+            pendingWatchedMs = 0L
+        }
+        if (currentId == videoId) {
+            sessionMs = 0L
+            publishProgress()
+        }
+        persist()
+    }
+
+    /**
+     * The listener asked for [videoId] by hand: the refusal is
+     * lifted, and a remembered failure with it. The sitting under
+     * the sampler restarts from nothing, so listening from the
+     * declined period never counts toward progress or the next
+     * candidate if that manual ask is itself refused.
+     */
+    fun forgive(videoId: String) {
+        if (failedId == videoId) failedId = null
+        if (!declined.remove(videoId)) return
+        if (currentId == videoId) {
+            sessionMs = 0L
+            publishProgress()
+        }
+        persist()
+    }
+
+    /**
+     * The storage cap removed [videoId]'s save — not a refusal, so
+     * the track is not declined. Its banked total (and the sitting
+     * under the sampler, if it is the one playing) is discounted to
+     * nothing, so the next save is earned by a fresh honest half
+     * rather than triggered instantly by listening banked before the
+     * eviction.
+     */
+    fun discount(videoId: String) {
+        totals.remove(videoId)
+        if (pendingWatchedId == videoId) {
+            pendingWatchedId = null
+            pendingWatchedMs = 0L
+        }
+        if (currentId == videoId) {
+            sessionMs = 0L
+            publishProgress()
+        }
+        persist()
+    }
+
+    /**
      * Whether the track under the sampler is out of auto-save's reach on
      * length alone: it has no end, or its best-known length — the player's
      * figure, the row's stated runtime, a previous sitting's, whichever
@@ -419,7 +617,7 @@ internal class AutoSaveSession(
         val song = currentSong
         val id = currentId
         if (song == null || id == null || song.localUri != null ||
-            (song.isVideoTabOrigin && !currentConverted)
+            (song.isVideoTabOrigin && !currentConverted) || id in declined
         ) {
             progress = null
             return
@@ -444,6 +642,10 @@ internal class AutoSaveSession(
     private fun commitSession() {
         val id = currentId ?: return
         if (sessionMs <= 0L) return
+        // A declined track banks nothing — not totals, and not watched
+        // credit against a conversion either. Listening to it is just
+        // listening until the listener asks for it by hand.
+        if (id in declined) return
         val length = currentDurationMs.takeIf { it > 0 } ?: durations[id] ?: 0L
         // Video-tab watching is not banked (see [AutoSave]): totals
         // and durations stay untouched, and the sitting is held only
@@ -471,6 +673,13 @@ internal class AutoSaveSession(
         // The listener's own files are already saved in every sense that
         // matters here.
         if (song.localUri != null) return null
+        // Refused by the listener — cancelled or deleted. No tick,
+        // replay or conversion asks again until they do.
+        if (id in declined) return null
+        // The last save of this track failed: remembered until
+        // playback moves on, so the sampler does not re-enqueue it
+        // every tick against whatever refused.
+        if (id == failedId) return null
         // Watched on the Video tab and never converted: not a
         // candidate, however much of it was heard there or banked from
         // elsewhere before. Converted to listening, it is ordinary.

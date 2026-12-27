@@ -108,7 +108,10 @@ object StorageCap {
         }
         for (save in candidates) {
             if (total <= capBytes) break
-            save.ids.forEach { Downloads.delete(context, it) }
+            // Eviction is the cap's doing, not the listener's refusal:
+            // auto-save discounts the banked total instead of declining
+            // the track (see Downloads.delete).
+            save.ids.forEach { Downloads.delete(context, it, userInitiated = false) }
             total -= save.bytes
             Log.d(TAG, "removed a save over the storage cap: ${save.uri} (${save.bytes} bytes)")
         }
