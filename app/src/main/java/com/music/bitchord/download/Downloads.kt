@@ -672,7 +672,10 @@ object Downloads {
         ) ?: return@withContext false
         // No claim means the record changed under us — a replacement
         // save stands, and neither a refusal nor an eviction discount
-        // is this delete's to record against it.
+        // is this delete's to record against it. An uncompleted claim
+        // means the bytes or the removal persist failed and the exact
+        // record was restored visible and retryable; same rule.
+        if (!claim.completed) return@withContext false
         if (userInitiated) AutoSave.onDeclined(context, videoId)
         else AutoSave.onEvicted(context, videoId)
         if (claim.lastReference) claim.bytesDeleted else true
@@ -2293,8 +2296,15 @@ internal data class DeleteClaim(
     val lastReference: Boolean,
     /** Meaningful only when [lastReference]: whether the bytes went. */
     val bytesDeleted: Boolean,
-    /** False when the removal is in memory ahead of disk. */
+    /** Whether the final record state reached disk. */
     val persisted: Boolean,
+    /**
+     * True only when the record is gone (and, for a last reference,
+     * the bytes with it). False means the exact record was restored
+     * visible and retryable — the caller must not record a refusal
+     * or eviction against a save that is still there.
+     */
+    val completed: Boolean,
 )
 
 /**
@@ -2314,8 +2324,16 @@ internal data class DeleteClaim(
  * [deleteBytes] runs inside the lock, only for a last-reference
  * claim: a remember racing the delete therefore cannot re-record
  * the claimed file between the claim and the unlink and then have
- * its bytes taken. Split out from [Downloads.delete] so the race
- * outcomes are testable without Android preferences or files.
+ * its bytes taken.
+ *
+ * Failure stays visible and retryable, never an invisible orphan:
+ * if the removal will not persist, the bytes are not touched and
+ * the exact record is restored; if the byte delete itself fails,
+ * the exact record and metadata are restored under the same lock
+ * and persisted again. Either way the claim reports
+ * [DeleteClaim.completed] false and a retry delete can succeed.
+ * Split out from [Downloads.delete] so the race outcomes are
+ * testable without Android preferences or files.
  */
 internal fun <M> claimRecordForDelete(
     lock: Any,
@@ -2332,14 +2350,56 @@ internal fun <M> claimRecordForDelete(
     }
     val savedMap = saved.updateAndGet { it - videoId }
     val metaMap = meta.updateAndGet { it - videoId }
-    val persisted = persist(savedMap, metaMap)
     val lastReference = !fileStillReferenced(videoId, observedUri, savedMap)
-    DeleteClaim(
-        uri = observedUri,
-        lastReference = lastReference,
-        bytesDeleted = if (lastReference) deleteBytes(observedUri) else false,
-        persisted = persisted,
-    )
+
+    fun restore(): Boolean {
+        val restoredSaved = saved.updateAndGet { it + (videoId to observedUri) }
+        val restoredMeta = meta.updateAndGet {
+            if (observedMeta != null) it + (videoId to observedMeta) else it - videoId
+        }
+        return persist(restoredSaved, restoredMeta)
+    }
+
+    if (!persist(savedMap, metaMap)) {
+        // Removal ahead of disk with the bytes about to go would
+        // resurrect a record naming a deleted file — or, read the
+        // other way, lose the only visible handle on bytes that
+        // stay. Restore and let the caller retry the whole delete.
+        return@synchronized DeleteClaim(
+            uri = observedUri,
+            lastReference = lastReference,
+            bytesDeleted = false,
+            persisted = restore(),
+            completed = false,
+        )
+    }
+    if (!lastReference) {
+        return@synchronized DeleteClaim(
+            uri = observedUri,
+            lastReference = false,
+            bytesDeleted = false,
+            persisted = true,
+            completed = true,
+        )
+    }
+    val bytesDeleted = deleteBytes(observedUri)
+    if (bytesDeleted) {
+        DeleteClaim(
+            uri = observedUri,
+            lastReference = true,
+            bytesDeleted = true,
+            persisted = true,
+            completed = true,
+        )
+    } else {
+        DeleteClaim(
+            uri = observedUri,
+            lastReference = true,
+            bytesDeleted = false,
+            persisted = restore(),
+            completed = false,
+        )
+    }
 }
 
 internal fun Throwable.isOutOfSpace(): Boolean {
