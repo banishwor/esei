@@ -602,6 +602,7 @@
     <string name="downloaded_playlist_empty">چیزی از این لیست پخش روی این دستگاه باقی نمانده است</string>
     <string name="no_local_audio_found">هیچ فایل صوتی روی این دستگاه پیدا نشد</string>
     <string name="no_internet_connection">اتصال اینترنت برقرار نیست</string>
+    <string name="video_connection_failed">Connection failed. Check your internet and try again.</string>
     <string name="youtube_request_rejected">یوتیوب موزیک درخواست را رد کرد. دوباره وارد شوید.</string>
     <string name="something_went_wrong">مشکلی پیش آمد</string>
     <string name="unknown_artist">هنرمند ناشناس</string>
