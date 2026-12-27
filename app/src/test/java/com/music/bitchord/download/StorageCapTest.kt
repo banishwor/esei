@@ -55,6 +55,68 @@ class StorageCapTest {
     }
 
     @Test
+    fun newlyLikedAfterSnapshotSparedAtDeleteTime() {
+        // Snapshot: B unliked, evictable. While earlier deletions run
+        // the listener likes B — by uri (Liked playlist) or by id
+        // (account LIKE) — so the delete-time re-read spares it, while
+        // an untouched candidate still goes.
+        val current = identity().authoritative("playing")
+        assertTrue(evictable("b", current))
+        assertFalse(
+            StorageCap.shouldEvict(
+                listOf("b"), "file:///b.enc", current, emptySet(),
+                likedUris = setOf("file:///b.enc"),
+            ),
+        )
+        assertFalse(
+            StorageCap.shouldEvict(
+                listOf("b"), "file:///b.enc", current, emptySet(),
+                likedIds = setOf("b"),
+            ),
+        )
+        // Alias ids: liking either id for the file spares the save.
+        assertFalse(
+            StorageCap.shouldEvict(
+                listOf("video", "catalogue"), "file:///b.enc", current, emptySet(),
+                likedIds = setOf("catalogue"),
+            ),
+        )
+        assertTrue(
+            StorageCap.shouldEvict(
+                listOf("c"), "file:///c.enc", current, emptySet(),
+                likedUris = setOf("file:///b.enc"), likedIds = setOf("b"),
+            ),
+        )
+    }
+
+    @Test
+    fun newlyInFlightAfterSnapshotSparedAtDeleteTime() {
+        // Snapshot: B idle, evictable. A re-download of B is then
+        // queued/running while earlier deletions run, so the
+        // delete-time re-read spares it; others still go.
+        val current = identity().authoritative("playing")
+        assertTrue(evictable("b", current))
+        assertFalse(
+            StorageCap.shouldEvict(
+                listOf("b"), "file:///b.enc", current, emptySet(),
+                inFlightIds = setOf("b"),
+            ),
+        )
+        assertFalse(
+            StorageCap.shouldEvict(
+                listOf("video", "catalogue"), "file:///b.enc", current, emptySet(),
+                inFlightIds = setOf("video"),
+            ),
+        )
+        assertTrue(
+            StorageCap.shouldEvict(
+                listOf("c"), "file:///c.enc", current, emptySet(),
+                inFlightIds = setOf("b"),
+            ),
+        )
+    }
+
+    @Test
     fun nonCurrentStillEvictedAndKnownEmptyEvicts() {
         assertTrue(evictable("old", identity().authoritative("playing")))
         assertTrue(evictable("old", identity().authoritative(null)))

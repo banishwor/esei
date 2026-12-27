@@ -55,6 +55,10 @@ import java.io.File
  *  - **In flight.** A save whose track is queued or running again — a
  *    re-download of a track already saved, replacing its file.
  *
+ * Liked and in-flight are re-read at delete time, per candidate, like
+ * Playing: a save liked, or queued for re-download, while earlier
+ * deletions were running is protected now, whatever the snapshot said.
+ *
  * If only protected saves remain and the total is still over the ceiling,
  * this stops. The overage is the listener's to resolve by hand; removing a
  * save the listener has marked, or one still warm from landing, to satisfy
@@ -123,12 +127,20 @@ object StorageCap {
         for (save in candidates) {
             if (total <= capBytes) break
             // The snapshot ages while deletions run: a track that became
-            // current since it was taken is protected now, whatever the
-            // snapshot said. Over-protection only delays the cap.
+            // current, was liked, or was queued for re-download since it
+            // was taken is protected now, whatever the snapshot said.
+            // Re-read all three per candidate, at delete time.
+            // Over-protection only delays the cap.
             val identity = AutoSave.currentIdentity.value
             val protectedUris = identity.protectedIds
                 .mapNotNull { Downloads.saved.value[it] }.toSet()
-            if (!shouldEvict(save.ids, save.uri, identity, protectedUris)) continue
+            if (!shouldEvict(
+                    save.ids, save.uri, identity, protectedUris,
+                    likedUris = OfflinePlaylists.liked.value,
+                    likedIds = likedIdsNow(),
+                    inFlightIds = inFlightIdsNow(),
+                )
+            ) continue
             // Eviction is the cap's doing, not the listener's refusal:
             // auto-save discounts the banked total instead of declining
             // the track (see Downloads.delete).
@@ -144,10 +156,8 @@ object StorageCap {
         val added = Downloads.savedAddedSeconds()
         val listening = listeningTotals()
         val likedUris = OfflinePlaylists.liked.value
-        val likedIds = LikeState.overrides.value
-            .filterValues { it == LikeStatus.LIKE }.keys
-        val inFlight = Downloads.active.value
-            .filterValues { it is DownloadState.Queued || it is DownloadState.Running }.keys
+        val likedIds = likedIdsNow()
+        val inFlight = inFlightIdsNow()
         // The playing track under the id the queue knows it by, and the save
         // it resolves to: a music video and the catalogue track it was saved
         // as are two ids for one file, and either can be the one playing.
@@ -199,20 +209,37 @@ object StorageCap {
         return totals
     }
 
+    /** Ids rated LIKE on the account this session, read fresh. */
+    private fun likedIdsNow(): Set<String> = LikeState.overrides.value
+        .filterValues { it == LikeStatus.LIKE }.keys
+
+    /** Ids queued or running again (a re-download replacing the file), read fresh. */
+    private fun inFlightIdsNow(): Set<String> = Downloads.active.value
+        .filterValues { it is DownloadState.Queued || it is DownloadState.Running }.keys
+
     /**
-     * May this save be evicted, given identity *now*? Never while
+     * May this save be evicted, given the facts *now*? Never while
      * identity is uncertain. The save is a current reader's when any id
      * matches — a music video and the catalogue track it was saved as
      * are two ids for one file, hence [protectedUris] beside the ids.
+     * Liked (by uri or by id) and in-flight are judged on the values
+     * passed in, which the delete loop re-reads per candidate: a save
+     * liked or queued after the snapshot is spared.
      */
     internal fun shouldEvict(
         ids: List<String>,
         uri: String,
         identity: AutoSave.CurrentMediaIdentity,
         protectedUris: Set<String>,
+        likedUris: Set<String> = emptySet(),
+        likedIds: Set<String> = emptySet(),
+        inFlightIds: Set<String> = emptySet(),
     ): Boolean = identity.certain &&
         ids.none { it in identity.protectedIds } &&
-        uri !in protectedUris
+        uri !in protectedUris &&
+        uri !in likedUris &&
+        ids.none { it in likedIds } &&
+        ids.none { it in inFlightIds }
 
     private fun isEncryptedSave(uriString: String): Boolean =
         EncryptedStore.isStorePath(runCatching { Uri.parse(uriString).path }.getOrNull())
