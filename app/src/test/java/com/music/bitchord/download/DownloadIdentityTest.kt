@@ -138,7 +138,7 @@ class DownloadIdentityTest {
                     meta,
                     savedUpdate = { it + ("song-$i" to "file:///song-$i.m4a") },
                     metaUpdate = { it + ("song-$i" to "meta-$i") },
-                ) { savedMap, _ -> persisted += savedMap }
+                ) { savedMap, _ -> persisted += savedMap; true }
             }
         }
         start.countDown()
