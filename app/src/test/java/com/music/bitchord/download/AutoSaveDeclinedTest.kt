@@ -191,6 +191,54 @@ class AutoSaveDeclinedTest {
     }
 
     @Test
+    fun failureDismissedBeforeAnyTickSeesItStillDoesNotReEnqueue() {
+        newSession()
+        val heard = song("v")
+
+        play(heard, seconds = 5)
+        assertEquals(listOf("v"), enqueued)
+
+        // Ordering under test: the save fails and its row is dismissed
+        // (menu dispose) with NO sampler tick in between — the tick
+        // that used to be the only place the failure was noted never
+        // sees a Failed row. Noting at fail/dismiss time is what
+        // stands between this and the re-enqueue loop.
+        session.noteSaveFailed("v")
+        // Dismissal itself touches nothing in the session.
+        repeat(5) {
+            nowMs += 1_000L
+            tick(heard)
+        }
+        assertEquals(listOf("v"), enqueued)
+        session.onStopped()
+        play(heard, seconds = 5)
+        assertEquals(listOf("v"), enqueued)
+    }
+
+    @Test
+    fun manualAskMidSittingDoesNotInheritDeclinedListening() {
+        newSession()
+        val heard = song("v")
+
+        // Declined, then listened to well past half in one sitting.
+        session.decline("v")
+        play(heard, seconds = 8)
+        assertTrue(enqueued.isEmpty())
+
+        // The listener asks by hand mid-sitting and that ask is
+        // refused (say Wi-Fi-only): the declined period's listening
+        // must not count toward progress or the next candidate, so
+        // a fresh honest half is still owed from here.
+        session.forgive("v")
+        assertEquals(0L, session.progress?.heardMs)
+        play(heard, seconds = 4)
+        assertTrue(enqueued.isEmpty())
+        nowMs += 1_000L
+        tick(heard)
+        assertEquals(listOf("v"), enqueued)
+    }
+
+    @Test
     fun decliningOneTrackLeavesOthersSavingNormally() {
         newSession()
         session.decline("v")

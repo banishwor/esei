@@ -1737,6 +1737,11 @@ object Downloads {
             pendingJobs.remove(videoId)
             persistPendingLocked()
         }
+        // Noted at fail time, before the row exists to be dismissed:
+        // auto-save must not re-enqueue this track on its next tick
+        // just because the failure row was cleared before a tick
+        // ever saw it.
+        AutoSave.onSaveFailed(videoId)
         _active.update { it + (videoId to DownloadState.Failed(reason)) }
         DownloadSession.failed(videoId, reason)
     }
@@ -1879,7 +1884,13 @@ object Downloads {
 
     /** Dropped when the sheet is reopened; a failure is worth showing once. */
     fun dismissFailure(videoId: String) {
-        if (_active.value[videoId] is DownloadState.Failed) clear(videoId)
+        if (_active.value[videoId] is DownloadState.Failed) {
+            // Dismissing the row must not re-arm auto-save's loop:
+            // the failure is noted before the row goes, whether or
+            // not a sampler tick ever saw it.
+            AutoSave.onSaveFailed(videoId)
+            clear(videoId)
+        }
     }
 
     private const val KEY_SAVED = "downloaded_tracks"

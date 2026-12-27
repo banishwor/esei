@@ -106,6 +106,15 @@ object AutoSave {
 
     private var session: AutoSaveSession? = null
 
+    /**
+     * A save that failed before the session was ever loaded (no sampler
+     * tick yet this process). Held here and handed to the session when
+     * it loads, so noting a failure never depends on a tick having
+     * happened first — or on the failure row still being there for a
+     * later tick to see.
+     */
+    private var pendingFailedId: String? = null
+
     /** The playing track's road to its save, as the Downloads page draws it. */
     data class Progress(val song: Song, val heardMs: Long, val durationMs: Long)
 
@@ -205,9 +214,27 @@ object AutoSave {
      */
     @Synchronized
     fun onManualAsk(context: Context, videoId: String) {
+        if (pendingFailedId == videoId) pendingFailedId = null
         val current = ensureLoaded(context)
         current.forgive(videoId)
         _progress.value = current.progress
+    }
+
+    /**
+     * The save of [videoId] just failed, or its failure row is being
+     * dismissed. Noted here, at fail/dismiss time — not left for a
+     * sampler tick to spot the Failed row, because the row can be
+     * dismissed (menu dispose) before any tick sees it, and the next
+     * tick would then re-enqueue against whatever just refused.
+     */
+    @Synchronized
+    fun onSaveFailed(videoId: String) {
+        val current = session
+        if (current != null) {
+            current.noteSaveFailed(videoId)
+        } else {
+            pendingFailedId = videoId
+        }
     }
 
     /** Ask for the download, if this track has earned one and hasn't got one. */
@@ -261,6 +288,8 @@ object AutoSave {
                     .apply()
             },
         )
+        pendingFailedId?.let { created.noteSaveFailed(it) }
+        pendingFailedId = null
         session = created
         return created
     }
@@ -370,8 +399,12 @@ internal class AutoSaveSession(
                 // discarded like a Video sitting normally is — and a
                 // track already past halfway earns its save on this
                 // tick, at conversion, not half a track later.
-                sessionMs += (nowMs - lastSampleAt).coerceIn(0L, MAX_STEP_MS)
-                sessionMs += takePendingWatched(song.videoId)
+                // A declined track accrues nothing, conversion included:
+                // its listening is just listening until asked by hand.
+                if (song.videoId !in declined) {
+                    sessionMs += (nowMs - lastSampleAt).coerceIn(0L, MAX_STEP_MS)
+                    sessionMs += takePendingWatched(song.videoId)
+                }
                 lastSampleAt = nowMs
                 currentSong = song
                 currentConverted = true
@@ -399,7 +432,11 @@ internal class AutoSaveSession(
             // the same track or lets it expire — playback moving to
             // another track, or this track arriving from Search/Home,
             // where watched time must never bank toward a save.
-            val redeemed = if (converted) takePendingWatched(song.videoId) else 0L
+            val redeemed = if (converted && song.videoId !in declined) {
+                takePendingWatched(song.videoId)
+            } else {
+                0L
+            }
             if (!converted && (!song.isVideoTabOrigin || song.videoId != pendingWatchedId)) {
                 pendingWatchedId = null
                 pendingWatchedMs = 0L
@@ -423,7 +460,10 @@ internal class AutoSaveSession(
             currentDurationMs = durationMs
         }
         if (step <= 0L) return null
-        sessionMs += step
+        // While declined the sitting does not accrue: otherwise a
+        // manual ask mid-sitting would inherit the declined period's
+        // listening toward progress and the next candidate.
+        if (song.videoId !in declined) sessionMs += step
         publishProgress()
         return saveCandidate()
     }
@@ -521,12 +561,18 @@ internal class AutoSaveSession(
 
     /**
      * The listener asked for [videoId] by hand: the refusal is
-     * lifted, and a remembered failure with it.
+     * lifted, and a remembered failure with it. The sitting under
+     * the sampler restarts from nothing, so listening from the
+     * declined period never counts toward progress or the next
+     * candidate if that manual ask is itself refused.
      */
     fun forgive(videoId: String) {
         if (failedId == videoId) failedId = null
         if (!declined.remove(videoId)) return
-        if (currentId == videoId) publishProgress()
+        if (currentId == videoId) {
+            sessionMs = 0L
+            publishProgress()
+        }
         persist()
     }
 

@@ -63,7 +63,7 @@ class DownloadTestReceiver : BroadcastReceiver() {
     private suspend fun seed(context: Context) {
         cancelMonitor()
         val song = testSong()
-        Downloads.cancel(VIDEO_ID)
+        Downloads.cancel(context, VIDEO_ID)
         runCatching { Downloads.delete(context, VIDEO_ID) }
         removeMediaRows(context, DownloadStore.fileNameFor(song, EXTENSION))
         clearJournal(context)
@@ -172,7 +172,7 @@ class DownloadTestReceiver : BroadcastReceiver() {
 
     private suspend fun clean(context: Context) {
         cancelMonitor()
-        Downloads.cancel(VIDEO_ID)
+        Downloads.cancel(context, VIDEO_ID)
         runCatching { Downloads.delete(context, VIDEO_ID) }
         removeMediaRows(context, DownloadStore.fileNameFor(testSong(), EXTENSION))
         clearJournal(context)
