@@ -510,13 +510,13 @@ object Downloads {
     suspend fun savedUri(context: Context, videoId: String): Uri? = withContext(Dispatchers.IO) {
         val recorded = _saved.value[videoId] ?: return@withContext null
         if (!isEncryptedSave(recorded)) {
-            forget(videoId)
+            forgetIfUnchanged(videoId, recorded)
             return@withContext null
         }
         val uri = recorded.toUri()
         if (DownloadStore.exists(context, uri)) return@withContext uri
         Log.d(TAG, "$videoId was downloaded but the file is gone; forgetting it")
-        forget(videoId)
+        forgetIfUnchanged(videoId, recorded)
         null
     }
 
@@ -596,13 +596,36 @@ object Downloads {
     fun verifiedSavedUri(videoId: String): String? {
         val recorded = _saved.value[videoId] ?: return null
         if (!isEncryptedSave(recorded)) {
-            forget(videoId)
+            forgetIfUnchanged(videoId, recorded)
             return null
         }
         if (!isMissingLocalFile(recorded)) return recorded
         Log.d(TAG, "$videoId was downloaded but the file is gone; forgetting it")
-        forget(videoId)
+        forgetIfUnchanged(videoId, recorded)
         return null
+    }
+
+    /**
+     * Whether [videoId] has a verified save, answering without touching
+     * the record — the read-only counterpart to [verifiedSavedUri], for
+     * passive validation that runs speculatively and may be superseded
+     * mid-check (the next-song gate's settled check).
+     *
+     * That distinction is a data-integrity one, not tidiness. A check
+     * that prunes as a side effect cannot be made safe by cancelling
+     * its job: cancellation is cooperative, and a non-suspending call
+     * already inside the check still runs its writes to completion. If
+     * the record it read has meanwhile been replaced by a fresh save
+     * for the same id, an unconditional forget-by-id would delete the
+     * replacement and its metadata. So this peek never writes, however
+     * it is interrupted; a stale record it reports as absent is left
+     * for an explicit path — [savedUri], [verifiedSavedUri],
+     * [forgetMissing] — to reconcile when something actually tries to
+     * use it.
+     */
+    fun hasVerifiedSave(videoId: String): Boolean {
+        val recorded = _saved.value[videoId] ?: return false
+        return isEncryptedSave(recorded) && !isMissingLocalFile(recorded)
     }
 
     /**
@@ -629,6 +652,21 @@ object Downloads {
 
     private fun forget(videoId: String) {
         record(saved = { it - videoId }, meta = { it - videoId })
+    }
+
+    /**
+     * [forget], but only while the record still names [recorded] — the
+     * exact version the caller observed and found wanting. A check
+     * that read an obsolete record, then spent time on the filesystem
+     * while a fresh save replaced it, must not delete the replacement:
+     * the comparison and the removal are one step under [recordLock],
+     * which [record] now holds for its whole update, so no replacement
+     * can land between them.
+     */
+    private fun forgetIfUnchanged(videoId: String, recorded: String) {
+        synchronized(recordLock) {
+            if (_saved.value[videoId] == recorded) forget(videoId)
+        }
     }
 
     /**
@@ -956,10 +994,15 @@ object Downloads {
         saved: (Map<String, String>) -> Map<String, String>,
         meta: (Map<String, SavedSongMetadata>) -> Map<String, SavedSongMetadata>,
     ) {
-        val savedMap = _saved.updateAndGet(saved)
-        val metaMap = _savedMetadata.updateAndGet(meta)
-        if (!::prefs.isInitialized) return
+        // The lock covers the update as well as the persist: a
+        // conditional removal (forgetIfUnchanged) compares the live
+        // record and removes it under the same lock, and that is only
+        // atomic if a replacement cannot slip between the two map
+        // updates here either.
         synchronized(recordLock) {
+            val savedMap = _saved.updateAndGet(saved)
+            val metaMap = _savedMetadata.updateAndGet(meta)
+            if (!::prefs.isInitialized) return
             prefs.edit()
                 .putString(KEY_SAVED, json.encodeToString(serializer, savedMap))
                 .putString(KEY_SAVED_METADATA, json.encodeToString(metadataSerializer, metaMap))

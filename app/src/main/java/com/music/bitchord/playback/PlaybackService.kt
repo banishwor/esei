@@ -1203,8 +1203,8 @@ class PlaybackService : MediaLibraryService() {
     /**
      * The storage half of [currentGateState]'s settled flag — downloaded,
      * whole in cache, whole smart copy — cached per media item. The checks
-     * behind it stat files, prune download records, take locks and read
-     * cache metadata, so they run on IO, throttled, only while playing,
+     * behind it stat files, take locks and read cache metadata, so they
+     * run on IO, throttled, only while playing,
      * and never again once settled; see [CurrentSettledCache]. Touched on
      * the main thread here and from the IO validation's completion, and
      * synchronised internally for exactly that.
@@ -8380,10 +8380,9 @@ class PlaybackService : MediaLibraryService() {
      * This tick reads player properties and nothing else. Whether the song
      * is settled *in storage* — a verified download, a whole smart copy, a
      * whole cache entry — is [CurrentSettledCache]'s answer: those checks
-     * stat files, can prune and re-serialise download records, take the
-     * smart buffer's lock and read Media3 cache metadata, so they run on
-     * IO, throttled per item, only while playing, and never again once
-     * settled. Paused or idle, no storage check is started at all and the
+     * stat files, take the smart buffer's lock and read Media3 cache
+     * metadata, so they run on IO, throttled per item, only while playing,
+     * and never again once settled. Paused or idle, no storage check is started at all and the
      * last known settled stands, while remaining/buffered/idle below still
      * update from the player every tick. A local-scheme uri and
      * buffered-to-end need no storage access, so they still settle here,
@@ -8415,9 +8414,11 @@ class PlaybackService : MediaLibraryService() {
             nowMs = SystemClock.elapsedRealtime(),
         )
         if (tick.supersededPending) {
-            // The item changed under a running check. Cancelling stops its
-            // incidental writes landing for the previous song; the cache's
-            // generation guard drops its answer either way.
+            // The item changed under a running check. Cancelling saves
+            // the wasted work and the cache's generation guard drops its
+            // answer either way; the check itself is read-only, so a
+            // superseded job already inside it can write nothing for the
+            // previous song however cancellation lands.
             gateValidationJob?.cancel()
             gateValidationJob = null
         }
@@ -8426,7 +8427,12 @@ class PlaybackService : MediaLibraryService() {
             val mediaId = validation.key.mediaId
             gateValidationJob = scope.launch(Dispatchers.IO) {
                 val settled = try {
-                    Downloads.verifiedSavedUri(mediaId) != null ||
+                    // Read-only peek, never verifiedSavedUri: this check
+                    // is speculative and may be superseded mid-flight,
+                    // and cancellation cannot stop a non-suspending
+                    // prune already running — which could delete a
+                    // replacement record for the same id.
+                    Downloads.hasVerifiedSave(mediaId) ||
                         SmartTrackBuffer.hasCopy(mediaId) ||
                         AudioCache.isFullyCached(uri)
                 } catch (e: CancellationException) {

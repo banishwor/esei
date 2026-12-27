@@ -6,9 +6,11 @@ package com.music.bitchord.playback
  * media item so the check itself stays off the player's ticker.
  *
  * Answering that question touches storage: verifying a download stats the
- * file and prunes (and re-serialises) the record when it is gone, the smart
- * copy lookup takes a lock, and the playback-cache check reads Media3
- * content metadata. None of that belongs on the main thread, and none of
+ * file, the smart copy lookup takes a lock, and the playback-cache check
+ * reads Media3 content metadata. The validation is strictly read-only —
+ * it may be superseded mid-check, and cancellation cannot stop a
+ * non-suspending write already running, so it must have none. None of
+ * that belongs on the main thread, and none of
  * it needs asking twice a second: this cache is what the main-thread tick
  * consults instead, and it hands back a [Validation] token only when a
  * fresh off-main check is actually due. The service runs that check on IO
@@ -70,9 +72,9 @@ internal class CurrentSettledCache(
      * off-main storage check is due now. [supersededPending] tells the
      * caller a validation it may still be running belongs to a previous
      * item and should be cancelled — its result would be dropped by
-     * [complete] either way, but cancelling also stops its incidental
-     * storage writes (a pruned download record) landing for a song that
-     * is no longer current.
+     * [complete] either way; cancelling merely saves the wasted work,
+     * since the validation is read-only and a superseded check already
+     * running can write nothing.
      */
     data class Tick(
         val settled: Boolean,

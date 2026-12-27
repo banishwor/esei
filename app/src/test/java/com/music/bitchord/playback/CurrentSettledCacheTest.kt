@@ -18,9 +18,11 @@ import org.junit.Test
  *
  * What this honestly covers is the decision logic — throttling, latching,
  * stale-generation drops, paused/idle asking storage nothing — against a
- * fake validator that counts its calls and its incidental writes (the
- * download-record prune a real verifiedSavedUri can perform). What it
- * does not cover, because this repo has no Robolectric harness and
+ * fake validator that counts its calls and models the real check's
+ * contract: strictly read-only (Downloads.hasVerifiedSave, never the
+ * pruning verifiedSavedUri), so a validation already running when it is
+ * superseded or the player pauses can write nothing however it ends.
+ * What it does not cover, because this repo has no Robolectric harness and
  * androidTest needs a device: the real ExoPlayer/PlaybackService wiring,
  * the real Downloads/SmartTrackBuffer/AudioCache checks, the crossfade
  * player swap, and the clear-cache UI path. Those remain phone proof;
@@ -39,13 +41,18 @@ class CurrentSettledCacheTest {
         val cache = CurrentSettledCache(throttleMs)
         var nowMs = 0L
         var validatorCalls = 0
+        /** Writes the validator performed. The real peek has no write path; this stays 0. */
         var writes = 0
 
         /** What storage would answer for each item, if asked. */
         val storageSettled = mutableMapOf<Key, Boolean>()
 
-        /** Media ids whose download record names a missing file: asking prunes it — a write. */
-        val missingRecords = mutableSetOf<String>()
+        /** Download records by media id, and their metadata, as Downloads holds them. */
+        val savedRecords = mutableMapOf<String, String>()
+        val savedMetadata = mutableMapOf<String, String>()
+
+        /** Record uris whose file is gone: the peek reports absent, prunes nothing. */
+        val missingUris = mutableSetOf<String>()
 
         /** A validation the test is holding, as a slow IO check would be held. */
         var pending: Validation? = null
@@ -65,8 +72,13 @@ class CurrentSettledCacheTest {
         ): CurrentState {
             val tick = cache.onTick(key, active, localScheme, bufferedToEnd, nowMs)
             if (tick.supersededPending) {
-                // The service cancels the superseded job: its body never
-                // runs, so it makes no storage call and no write.
+                // The service cancels the superseded job, but cancellation
+                // is cooperative: a check already running still finishes.
+                // Tests hold its token and release it after superseding,
+                // exactly as a blocking IO call would finish; safety
+                // must come from the check being read-only, not from the
+                // cancellation. The harness merely stops tracking it as
+                // the pending one.
                 pending = null
             }
             tick.validation?.let { validation ->
@@ -82,13 +94,29 @@ class CurrentSettledCacheTest {
             )
         }
 
-        /** The off-main check itself: counts the call, prunes missing records. */
-        fun complete(validation: Validation): Boolean {
+        /**
+         * The off-main check, first half: read the record it will judge.
+         * Split from [finish] so a test can hold the check here — after
+         * reading an obsolete record, before answering — while the
+         * record is replaced and the job superseded, as a slow stat
+         * would be held in the real service.
+         */
+        fun begin(validation: Validation): String? {
             validatorCalls++
-            if (missingRecords.remove(validation.key.mediaId)) writes++
-            if (pending == validation) pending = null
-            return cache.complete(validation, storageSettled[validation.key] == true)
+            return savedRecords[validation.key.mediaId]
         }
+
+        /** The check's second half: judge the record [begin] read. Writes nothing, ever. */
+        fun finish(validation: Validation, recorded: String?): Boolean {
+            if (pending == validation) pending = null
+            val settled = storageSettled[validation.key] == true ||
+                (recorded != null && recorded !in missingUris)
+            return cache.complete(validation, settled)
+        }
+
+        /** The off-main check itself, unheld: read, judge, write nothing. */
+        fun complete(validation: Validation): Boolean =
+            finish(validation, begin(validation))
 
         fun advance(ms: Long) {
             nowMs += ms
@@ -422,7 +450,8 @@ class CurrentSettledCacheTest {
         h.tick(key("a"))
         assertTrue(h.tick(key("a")).settled)
         h.storageSettled[key("a")] = false // cache cleared
-        h.missingRecords += "a"
+        h.savedRecords["a"] = "file:///saves/a"
+        h.missingUris += "file:///saves/a"
         repeat(5) {
             h.advance(60_000)
             assertTrue(h.tick(key("a"), active = false).settled)
@@ -432,11 +461,14 @@ class CurrentSettledCacheTest {
         assertTrue(h.tick(key("a"), active = true).settled)
         assertEquals(1, h.validatorCalls)
 
-        // Cleared before ever settling, while paused: the prune a real
-        // check would perform waits until playback resumes, then happens
-        // exactly once and the gate honestly holds bytes.
+        // Cleared before ever settling, while paused: no check runs, and
+        // on resume the read-only peek reports the missing file without
+        // pruning its record — cleanup belongs to an explicit path, so
+        // the gate honestly holds bytes and writes nothing, however
+        // often it re-asks.
         val cleared = Harness()
-        cleared.missingRecords += "a"
+        cleared.savedRecords["a"] = "file:///saves/a"
+        cleared.missingUris += "file:///saves/a"
         repeat(5) {
             cleared.advance(60_000)
             val paused = cleared.tick(
@@ -448,22 +480,61 @@ class CurrentSettledCacheTest {
         assertEquals(0, cleared.writes)
         cleared.tick(key("a"), active = true, positionMs = 10_000, bufferedPositionMs = 20_000)
         assertEquals(1, cleared.validatorCalls)
-        assertEquals(1, cleared.writes)
+        assertEquals(0, cleared.writes)
+        assertEquals("file:///saves/a", cleared.savedRecords["a"]) // not pruned
         cleared.advance(60_000)
         cleared.tick(key("a"), active = true, positionMs = 20_000, bufferedPositionMs = 30_000)
-        assertEquals(1, cleared.writes) // record already pruned; no repeat write
+        assertEquals(0, cleared.writes) // re-asking writes nothing either
     }
 
     @Test
-    fun `superseded check performs no incidental write for the previous song`() {
+    fun `running check superseded after its record is replaced deletes nothing`() {
         val h = Harness()
-        h.missingRecords += "a"
+        // Obsolete record A: its file is gone. The check starts and is
+        // held after reading A, as a slow stat would hold it.
+        h.savedRecords["a"] = "file:///saves/a-obsolete"
+        h.savedMetadata["a"] = "meta-obsolete"
+        h.missingUris += "file:///saves/a-obsolete"
         h.tick(key("a"), runValidation = false)
-        // Queue replaced before a's check runs: cancelled, so a's missing
-        // record is not pruned by a gate that no longer concerns a.
+        val validation = h.pending!!
+        val recorded = h.begin(validation)
+        assertEquals("file:///saves/a-obsolete", recorded)
+        // A fresh save replaces the record, metadata and all, and the
+        // queue moves on: the running job is superseded and cancelled —
+        // but cancellation cannot recall a non-suspending call already
+        // inside the check, so releasing it must still be harmless.
+        h.savedRecords["a"] = "file:///saves/a-fresh"
+        h.savedMetadata["a"] = "meta-fresh"
         h.tick(key("b"))
+        assertFalse(h.finish(validation, recorded)) // stale answer dropped
+        // The replacement and its metadata survive whole, and the check
+        // wrote nothing at any point.
+        assertEquals("file:///saves/a-fresh", h.savedRecords["a"])
+        assertEquals("meta-fresh", h.savedMetadata["a"])
         assertEquals(0, h.writes)
-        assertTrue("a" in h.missingRecords)
+    }
+
+    @Test
+    fun `pause during a running validation writes nothing and asks nothing new`() {
+        val h = Harness()
+        h.savedRecords["a"] = "file:///saves/a"
+        h.savedMetadata["a"] = "meta-a"
+        h.tick(key("a"), runValidation = false)
+        val validation = h.pending!!
+        val recorded = h.begin(validation)
+        // Paused while the check is still running: ticks ask storage
+        // nothing new, and the held check finishing under the pause
+        // latches its answer without writing.
+        repeat(5) {
+            h.advance(60_000)
+            assertFalse(h.tick(key("a"), active = false).settled)
+        }
+        assertEquals(1, h.validatorCalls)
+        assertTrue(h.finish(validation, recorded))
+        assertTrue(h.tick(key("a"), active = false).settled)
+        assertEquals("file:///saves/a", h.savedRecords["a"])
+        assertEquals("meta-a", h.savedMetadata["a"])
+        assertEquals(0, h.writes)
     }
 
     @Test
