@@ -2384,6 +2384,13 @@ class PlaybackService : MediaLibraryService() {
             restoreBoundedQueueOrLast(exoPlayer)
         }
         if (restored) {
+            // The restore above ran before playbackListener was attached,
+            // so no item transition will judge the first restored row.
+            // Reconcile presentation state against it directly — a stale
+            // converted latch clears off an ordinary row, a watch row
+            // re-enters (or stays converted) — without the full
+            // track-transition bookkeeping: nothing is playing yet.
+            MusicOnlyPlayback.onCurrentSong(exoPlayer.currentMediaItem?.toSong())
             publishWidgetState()
         } else {
             MediaWidgetSnapshot.save(this, MediaWidgetSnapshot.EMPTY)
