@@ -306,8 +306,7 @@ class DownloadIdentityTest {
         assertEquals(1, attempts)
 
         // The failure reaches the record caller, so remember() can
-        // refuse to report a non-durable save as done; a delete claim
-        // carries it too.
+        // refuse to report a non-durable save as done.
         val lock = Any()
         val saved = MutableStateFlow<Map<String, String>>(emptyMap())
         val meta = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -318,12 +317,57 @@ class DownloadIdentityTest {
                 metaUpdate = { it + ("song-a" to "meta-a") },
             ) { _, _ -> false },
         )
+        // A delete whose removal will not persist does not touch the
+        // bytes and restores the exact record, visible and retryable.
+        var byteDeletes = 0
         val claim = claimRecordForDelete(
             lock, saved, meta, "song-a", "file:///x.m4a", "meta-a",
             persist = { _, _ -> false },
-            deleteBytes = { true },
+            deleteBytes = { byteDeletes++; true },
         )
         assertNotNull(claim)
-        assertFalse(claim!!.persisted)
+        assertFalse(claim!!.completed)
+        assertFalse(claim.persisted)
+        assertEquals(0, byteDeletes)
+        assertEquals("file:///x.m4a", saved.value["song-a"])
+        assertEquals("meta-a", meta.value["song-a"])
+    }
+
+    @Test
+    fun `failed physical delete restores the record and a retry succeeds`() {
+        val lock = Any()
+        val uri = "file:///x.m4a"
+        val saved = MutableStateFlow(mapOf("song-a" to uri))
+        val meta = MutableStateFlow(mapOf("song-a" to "meta-a"))
+        val persistedStates = Collections.synchronizedList(mutableListOf<Map<String, String>>())
+
+        // Injected failure: the last reference's bytes will not go.
+        val failed = claimRecordForDelete(
+            lock, saved, meta, "song-a", uri, "meta-a",
+            persist = { savedMap, _ -> persistedStates += savedMap; true },
+            deleteBytes = { false },
+        )
+        assertNotNull(failed)
+        assertTrue(failed!!.lastReference)
+        assertFalse(failed.bytesDeleted)
+        assertFalse(failed.completed)
+        // Exact record and metadata remain, and the restored state
+        // is what was last persisted — not an invisible orphan.
+        assertEquals(uri, saved.value["song-a"])
+        assertEquals("meta-a", meta.value["song-a"])
+        assertEquals(saved.value, persistedStates.last())
+
+        // Retry with the fault cleared completes the same delete.
+        val retried = claimRecordForDelete(
+            lock, saved, meta, "song-a", uri, "meta-a",
+            persist = { savedMap, _ -> persistedStates += savedMap; true },
+            deleteBytes = { true },
+        )
+        assertNotNull(retried)
+        assertTrue(retried!!.completed)
+        assertTrue(retried.bytesDeleted)
+        assertTrue(saved.value.isEmpty())
+        assertTrue(meta.value.isEmpty())
+        assertEquals(saved.value, persistedStates.last())
     }
 }
