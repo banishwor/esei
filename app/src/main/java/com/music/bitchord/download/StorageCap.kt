@@ -43,9 +43,13 @@ import java.io.File
  *    running — out of its own reach, however large it is: a single track
  *    bigger than the ceiling is kept, and Downloads simply sits over the
  *    line until it ages.
- *  - **Playing.** The track in the player now — asked of [AutoSave], which
- *    is fed by the same sampler and knows the playing track's ids the way
- *    the download record does.
+ *  - **Playing.** The track in the player now, playing or paused —
+ *    [AutoSave.currentMediaId], fed by the sampler, track transitions
+ *    and the restored queue at launch. Not [AutoSave.progress]: that is
+ *    null for a >15-minute, Video-origin, local or paused track, and
+ *    the save under the listener is protected whatever its eligibility.
+ *    Re-checked at delete time, not only in the snapshot, so a track
+ *    that became current while this run was deciding is spared.
  *  - **In flight.** A save whose track is queued or running again — a
  *    re-download of a track already saved, replacing its file.
  *
@@ -108,6 +112,12 @@ object StorageCap {
         }
         for (save in candidates) {
             if (total <= capBytes) break
+            // The snapshot ages while deletions run: a track that became
+            // current since it was taken is protected now, whatever the
+            // snapshot said. Over-protection only delays the cap.
+            val currentId = AutoSave.currentMediaId.value
+            val currentUri = currentId?.let { Downloads.saved.value[it] }
+            if (!shouldEvict(save.ids, save.uri, currentId, currentUri)) continue
             // Eviction is the cap's doing, not the listener's refusal:
             // auto-save discounts the banked total instead of declining
             // the track (see Downloads.delete).
@@ -130,8 +140,10 @@ object StorageCap {
         // The playing track under the id the queue knows it by, and the save
         // it resolves to: a music video and the catalogue track it was saved
         // as are two ids for one file, and either can be the one playing.
-        val playingId = AutoSave.progress.value?.song?.videoId
-        val playingUri = playingId?.let { Downloads.verifiedSavedUri(it) }
+        val playingId = AutoSave.currentMediaId.value
+        // Read-only record lookup: the alias uri, without the pruning
+        // side effect a verified lookup would carry into a passive check.
+        val playingUri = playingId?.let { Downloads.saved.value[it] }
         val nowSeconds = System.currentTimeMillis() / 1_000
 
         return recorded.entries
@@ -173,6 +185,18 @@ object StorageCap {
         }
         return totals
     }
+
+    /**
+     * May this save be evicted, given the track current *now*? The save
+     * is the current track's when either id matches — a music video and
+     * the catalogue track it was saved as are two ids for one file.
+     */
+    internal fun shouldEvict(
+        ids: List<String>,
+        uri: String,
+        currentId: String?,
+        currentUri: String?,
+    ): Boolean = !(currentId != null && currentId in ids) && currentUri != uri
 
     private fun isEncryptedSave(uriString: String): Boolean =
         EncryptedStore.isStorePath(runCatching { Uri.parse(uriString).path }.getOrNull())

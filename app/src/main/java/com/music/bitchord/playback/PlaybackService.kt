@@ -1444,6 +1444,9 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // The storage cap protects the current track even paused and
+            // before the next sampler tick (see AutoSave.currentMediaId).
+            AutoSave.noteCurrentMedia(mediaItem?.mediaId)
             invalidateQueueUndo()
             // The player this fired on, which is by definition the one the
             // session is currently pointed at.

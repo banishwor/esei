@@ -129,6 +129,23 @@ object AutoSave {
      */
     val progress: StateFlow<Progress?> = _progress.asStateFlow()
 
+    private val _currentMediaId = MutableStateFlow<String?>(null)
+
+    /**
+     * The track in the player now, playing or paused, whatever its
+     * auto-save eligibility: [progress] is null for a >15-minute,
+     * Video-origin, local or paused track, but the storage cap must
+     * still never delete the save under the listener (see StorageCap).
+     * Fed by the sampler, by track transitions and, at launch, by the
+     * restored queue; a pause deliberately does not clear it.
+     */
+    val currentMediaId: StateFlow<String?> = _currentMediaId.asStateFlow()
+
+    /** Note the player's current track; null when the queue is empty. */
+    fun noteCurrentMedia(videoId: String?) {
+        _currentMediaId.value = videoId
+    }
+
     /**
      * One tick of the player's sampler, on the track that is playing.
      *
@@ -142,6 +159,7 @@ object AutoSave {
         durationMs: Long,
         listenOnlyConverted: Boolean = false,
     ) {
+        noteCurrentMedia(song.videoId)
         val current = ensureLoaded(context)
         val candidate = current.onSample(
             song = song,
@@ -163,6 +181,7 @@ object AutoSave {
      */
     @Synchronized
     fun onListenOnlyConversion(context: Context, song: Song, durationMs: Long) {
+        noteCurrentMedia(song.videoId)
         val current = ensureLoaded(context)
         val candidate = current.convertNow(
             song = song,
