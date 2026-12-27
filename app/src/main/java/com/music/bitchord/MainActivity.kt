@@ -689,6 +689,9 @@ private fun BitChordApp(
     val videoGuideStep = VideoGuideStep.entries.firstOrNull { it.name == videoGuideStepName }
         ?: VideoGuideStep.HOME_PROFILE
     var videoGuideProfileBounds by remember { mutableStateOf<Rect?>(null) }
+    // Settings-step row bounds, reported by SettingsScreen so the
+    // focus overlay can be drawn here, above the chrome (A1).
+    var videoGuideSettingsBounds by remember { mutableStateOf<Rect?>(null) }
     LaunchedEffect(videoTabEnabled) {
         if (!videoTabEnabled) {
             showWatchPage = false
@@ -2799,9 +2802,18 @@ private fun BitChordApp(
     // installs after some listening (offline counts, the totals
     // are the device's own). Skip and any manual toggle cancel
     // it permanently in AppSettings.
+    // An overlay already up holds the prompt (audit A2): popping
+    // over the account selector / sign-in WebView / a sheet would
+    // start Show me underneath it. The prompt waits; closing the
+    // overlay re-offers it at the same natural moment.
+    val videoGuideOverlayOpen = showAccountSelector || webSession != null ||
+        songActions != null || browseActions != null || showLyricsSources ||
+        showHomeLayoutEditor || showAppLanguage || showTranslationLanguage ||
+        showUpdateDialog
     val videoGuideNaturalMoment = onboardingComplete &&
         selectedTab == TAB_HOME && route == null && detail == null &&
-        !showNowPlaying && !player.isPlaying && !videoGuideWalkthrough
+        !showNowPlaying && !player.isPlaying && !videoGuideWalkthrough &&
+        !videoGuideOverlayOpen
     LaunchedEffect(
         videoGuideState,
         videoGuideNaturalMoment,
@@ -2815,6 +2827,7 @@ private fun BitChordApp(
                         videoGuideState,
                         onboardingComplete,
                         videoGuideNaturalMoment,
+                        overlayOpen = videoGuideOverlayOpen,
                     )
                 ) {
                     showVideoGuidePrompt = true
@@ -2829,6 +2842,7 @@ private fun BitChordApp(
                         videoGuideNaturalMoment,
                         totalPlays = summary.totalPlays,
                         totalListenedMs = summary.totalMs,
+                        overlayOpen = videoGuideOverlayOpen,
                     )
                 ) {
                     showVideoGuidePrompt = true
@@ -2861,8 +2875,15 @@ private fun BitChordApp(
     // the step without its page re-enters that page — the guide
     // neither skips nor strands. Show me sets step+page together,
     // so the normal path never trips this.
-    LaunchedEffect(videoGuideWalkthrough, videoGuideStep, route, showAccountSelector) {
+    LaunchedEffect(videoGuideWalkthrough, videoGuideStep, route, showAccountSelector, webSession) {
         if (!videoGuideWalkthrough) return@LaunchedEffect
+        // Nothing stands over the walkthrough (audit A2): a stray
+        // sign-in WebView, or the account selector outside its own
+        // step, is cleared rather than left covering the caption.
+        if (webSession != null) webSession = null
+        if (videoGuideStep != VideoGuideStep.ACCOUNT_SETTINGS && showAccountSelector) {
+            showAccountSelector = false
+        }
         when (videoGuideStep) {
             VideoGuideStep.HOME_PROFILE -> {
                 if (route != null) navigator.clear()
@@ -3743,17 +3764,7 @@ private fun BitChordApp(
                                         videoGuideStep == VideoGuideStep.SETTINGS_VIDEO,
                                     guideFocusAppearance = videoGuideWalkthrough &&
                                         videoGuideStep == VideoGuideStep.SETTINGS_APPEARANCE,
-                                    onGuideAppearanceTap = {
-                                        videoGuideStepName = VideoGuide.afterTargetTap(
-                                            videoGuideStep, signedIn,
-                                        ).name
-                                        navigator.push(
-                                            AppRoute.SettingsSection(SettingsCategory.APPEARANCE),
-                                        )
-                                    },
-                                    onGuideVideoToggle = {
-                                        AppSettings.setVideoTabEnabled(!videoTabEnabled)
-                                    },
+                                    onGuideTargetBounds = { videoGuideSettingsBounds = it },
                                     onReplayVideoGuide = {
                                         AppSettings.replayVideoGuide()
                                         navigator.clear()
@@ -4875,6 +4886,10 @@ private fun BitChordApp(
                         // The same step the back gesture takes — see [goBack] —
                         // offered on anything pushed over a tab.
                         onBack = when {
+                            // No Back inside the walkthrough (A1): the
+                            // hoisted overlay already swallows the tap;
+                            // gating the handler keeps TalkBack honest too.
+                            videoGuideWalkthrough -> null
                             route != null || detail != null || selectedMoodGenre != null ||
                                 (showRadioPage && selectedTab == TAB_EXPLORE) ||
                                 (videoTabEnabled && showWatchPage && selectedTab == TAB_VIDEO) -> goBack
@@ -5172,12 +5187,14 @@ private fun BitChordApp(
                                     },
                                     account = account,
                                     onClick = {
+                                        if (!videoGuideWalkthrough) {
                                         if (signedIn) {
                                             viewModel.loadChannels()
                                             showAccountSelector = true
                                         } else navigator.push(AppRoute.Settings)
+                                        }
                                     },
-                                    onSwipeProfile = { forward -> viewModel.stepProfile(forward) },
+                                    onSwipeProfile = { forward -> !videoGuideWalkthrough && viewModel.stepProfile(forward) },
                                 )
                             }
                         },
@@ -5358,6 +5375,8 @@ private fun BitChordApp(
                     // A tab is a fresh start: everything pushed over the old one —
                     // routes and release pages alike — goes with it.
                     val onTabSelected: (Int) -> Unit = { index ->
+                        // Tabs are not live mid-guide (A1).
+                        if (!videoGuideWalkthrough) {
                         navigator.clear()
                         viewModel.closeMoodGenre()
                         showRadioPage = false
@@ -5373,6 +5392,7 @@ private fun BitChordApp(
                             viewModel.onQueryChange("")
                             searchFocusRequested = true
                         }
+                        }
                     }
 
                     val haptics = rememberHaptics()
@@ -5380,6 +5400,7 @@ private fun BitChordApp(
                     var scrollJob by remember { mutableStateOf<Job?>(null) }
                     /** Scroll the current tab's list back to top when the active tab is tapped (excludes Search). */
                     val onActiveTabTap: () -> Unit = fun() {
+                        if (videoGuideWalkthrough) return
                         // Capture overlay state at tap time, before any navigation handler clears it.
                         if (route != null || detail != null || selectedMoodGenre != null || showRadioPage || showWatchPage) return
                         if (selectedTab == TAB_SEARCH ||
@@ -5397,6 +5418,7 @@ private fun BitChordApp(
                     // opens the full player as always. Listen only ends the
                     // context, so that tap goes back to the full player too.
                     val onMiniExpand: () -> Unit = {
+                        if (!videoGuideWalkthrough) {
                         if (videoTabEnabled && player.song?.isVideoWatchRow == true &&
                             MusicOnlyPlayback.watchContextActive()
                         ) {
@@ -5406,6 +5428,7 @@ private fun BitChordApp(
                             showNowPlaying = true
                         } else {
                             playerSheetMotion.open()
+                        }
                         }
                     }
                     val miniArtwork = rememberMiniAutoMixArtwork(player.song, player.queue, player.queueIndex)
@@ -5431,11 +5454,9 @@ private fun BitChordApp(
                             isPlaying = player.isPlaying,
                             isLoading = playPauseBusy,
                             animationsActive = !showNowPlaying,
-                            onPlayPause = {
-                                togglePlayPause()
-                            },
-                            onNext = { controller?.seekToNextMediaItem() },
-                            onPrevious = { controller?.seekToPrevious() },
+                            onPlayPause = { if (!videoGuideWalkthrough) togglePlayPause() },
+                            onNext = { if (!videoGuideWalkthrough) controller?.seekToNextMediaItem() },
+                            onPrevious = { if (!videoGuideWalkthrough) controller?.seekToPrevious() },
                             onExpand = onMiniExpand,
                             controlsLocked = controlsLocked,
                             onBlockedControl = showHostOnlyNotice,
@@ -5467,11 +5488,9 @@ private fun BitChordApp(
                                 isLoading = playPauseBusy,
                                 animationsActive = !showNowPlaying,
                                 hazeState = hazeState,
-                                onPlayPause = {
-                                    togglePlayPause()
-                                },
-                                onNext = { controller?.seekToNextMediaItem() },
-                                onPrevious = { controller?.seekToPrevious() },
+                                onPlayPause = { if (!videoGuideWalkthrough) togglePlayPause() },
+                                onNext = { if (!videoGuideWalkthrough) controller?.seekToNextMediaItem() },
+                                onPrevious = { if (!videoGuideWalkthrough) controller?.seekToPrevious() },
                                 onExpand = onMiniExpand,
                                 controlsLocked = controlsLocked,
                                 onBlockedControl = showHostOnlyNotice,
@@ -6956,6 +6975,42 @@ private fun BitChordApp(
             )
         }
 
+        // Focus walkthrough, Settings steps: drawn here, above the
+        // top/tab/mini chrome, so everything except the live row
+        // is greyed and untappable — including in split-screen,
+        // where the row centre can sit under the bars (audit A1).
+        // SettingsScreen only reports the row bounds.
+        if (videoGuideWalkthrough && videoGuideStep == VideoGuideStep.SETTINGS_APPEARANCE) {
+            VideoGuideFocusOverlay(
+                target = videoGuideSettingsBounds,
+                caption = stringResource(R.string.video_guide_step_appearance),
+                onTargetTap = {
+                    // Clear the Appearance rect so the Video step
+                    // never spotlights it for a frame.
+                    videoGuideSettingsBounds = null
+                    videoGuideStepName = VideoGuide.afterTargetTap(
+                        videoGuideStep, signedIn,
+                    ).name
+                    navigator.push(
+                        AppRoute.SettingsSection(SettingsCategory.APPEARANCE),
+                    )
+                },
+            )
+        }
+        if (videoGuideWalkthrough && videoGuideStep == VideoGuideStep.SETTINGS_VIDEO) {
+            VideoGuideFocusOverlay(
+                target = videoGuideSettingsBounds,
+                caption = stringResource(
+                    if (videoTabEnabled) {
+                        R.string.video_guide_settings_hint_already_on
+                    } else {
+                        R.string.video_guide_settings_hint
+                    },
+                ),
+                onTargetTap = { AppSettings.setVideoTabEnabled(!videoTabEnabled) },
+            )
+        }
+
         // One-time Video guide prompt. "Show me" is a walkthrough,
         // not a switch flipped from here: it opens the real
         // Settings page with the actual Video tab row spotlighted,
@@ -6985,6 +7040,14 @@ private fun BitChordApp(
                     TextButton(
                         onClick = {
                             showVideoGuidePrompt = false
+                            // Start on a clear screen (audit A2):
+                            // selector/sign-in/sheets never cover
+                            // the walkthrough's first step.
+                            showAccountSelector = false
+                            webSession = null
+                            songActions = null
+                            browseActions = null
+                            showNowPlaying = false
                             videoGuideWalkthroughStartedEnabled = videoTabEnabled
                             videoGuideStepName = VideoGuideStep.HOME_PROFILE.name
                             videoGuideWalkthrough = true
