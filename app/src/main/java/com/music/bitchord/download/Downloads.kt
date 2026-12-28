@@ -88,6 +88,15 @@ sealed interface DownloadState {
 object Downloads {
 
     private const val TAG = "BitChord"
+
+    /**
+     * Shown when a finished file's record would not persist: the
+     * download is failed rather than reported done, because a record
+     * that never reached disk orphans the file on process death. The
+     * in-memory record still names it, so a retry adopts the same
+     * file and tries the persist again.
+     */
+    private const val RECORD_NOT_SAVED = "Couldn't save the download record — try again"
     private const val KEY_SAVED_METADATA = "downloaded_tracks_metadata"
     private const val KEY_SAVED_COLLECTIONS = "downloaded_collections"
     private const val KEY_PENDING_JOBS = "pending_download_jobs_v1"
@@ -644,12 +653,32 @@ object Downloads {
         videoId: String,
         userInitiated: Boolean = true,
     ): Boolean = withContext(Dispatchers.IO) {
-        val uri = _saved.value[videoId]?.toUri() ?: return@withContext false
-        val deleted = DownloadStore.delete(context, uri)
-        forget(videoId)
+        val recorded = _saved.value[videoId] ?: return@withContext false
+        val observedMeta = _savedMetadata.value[videoId]
+        // Claim first, atomically: the observed record is removed only
+        // if it is still exactly that record, and whether it was the
+        // last one naming its file is decided on the map that removal
+        // leaves — all under recordLock, bytes included, so a parallel
+        // alias delete cannot orphan the file and a fresh remember
+        // cannot be forgotten or have its bytes taken by this delete.
+        // One file can still answer to two ids — a music video and its
+        // catalogue track deliberately share one, and a pre-identity-fix
+        // same-name adoption could alias two recordings onto one file —
+        // so only the last referencing claim deletes the bytes.
+        val claim = claimRecordForDelete(
+            recordLock, _saved, _savedMetadata, videoId, recorded, observedMeta,
+            persist = { savedMap, metaMap -> persistRecordLocked(savedMap, metaMap) },
+            deleteBytes = { uri -> DownloadStore.delete(context, uri.toUri()) },
+        ) ?: return@withContext false
+        // No claim means the record changed under us — a replacement
+        // save stands, and neither a refusal nor an eviction discount
+        // is this delete's to record against it. An uncompleted claim
+        // means the bytes or the removal persist failed and the exact
+        // record was restored visible and retryable; same rule.
+        if (!claim.completed) return@withContext false
         if (userInitiated) AutoSave.onDeclined(context, videoId)
         else AutoSave.onEvicted(context, videoId)
-        deleted
+        if (claim.lastReference) claim.bytesDeleted else true
     }
 
     private fun forget(videoId: String) {
@@ -940,6 +969,8 @@ object Downloads {
      * it under both is what lets the same song, found later through search,
      * still know it is already on the device. A stale id costs nothing: the
      * verification in [savedUri] prunes whichever one stops resolving.
+     *
+     * @return false when the record could not be persisted durably.
      */
     private fun remember(
         asked: Song,
@@ -947,7 +978,7 @@ object Downloads {
         uri: Uri,
         downloadFormat: String? = null,
         artworkUri: String? = null,
-    ) {
+    ): Boolean {
         val ids = setOf(asked.videoId, fetched.videoId)
         // MediaStore supplies this for exported downloads, but app-private and
         // legacy file:// downloads never pass through that index. Keep the
@@ -997,7 +1028,7 @@ object Downloads {
             downloadFormat = downloadFormat,
             dateAddedSeconds = dateAddedSeconds,
         )
-        record(
+        return record(
             saved = { it + ids.associateWith { id -> uri.toString() } },
             meta = {
                 it + mapOf(asked.videoId to metaAsked, fetched.videoId to metaFetched)
@@ -1014,25 +1045,56 @@ object Downloads {
      * since this is the only record that a file was written. Both flows are
      * updated compare-and-set, and the persist is serialised so the copy that
      * reaches disk is never older than one already written.
+     *
+     * @return false when the persist did not reach disk (see [persistRecordLocked]).
      */
     private fun record(
         saved: (Map<String, String>) -> Map<String, String>,
         meta: (Map<String, SavedSongMetadata>) -> Map<String, SavedSongMetadata>,
-    ) {
+    ): Boolean {
         // The lock covers the update as well as the persist: a
         // conditional removal (forgetObserved) compares the live
         // record and removes it under the same lock, and that is only
         // atomic if a replacement cannot slip between the two map
-        // updates here either.
-        synchronized(recordLock) {
-            val savedMap = _saved.updateAndGet(saved)
-            val metaMap = _savedMetadata.updateAndGet(meta)
-            if (!::prefs.isInitialized) return
-            prefs.edit()
-                .putString(KEY_SAVED, json.encodeToString(serializer, savedMap))
-                .putString(KEY_SAVED_METADATA, json.encodeToString(metadataSerializer, metaMap))
-                .apply()
+        // updates here either. Capture, mutate and persist are one
+        // step, so parallel finishes can neither overwrite each
+        // other's record in memory nor reach disk out of order.
+        return applyRecordUpdate(recordLock, _saved, _savedMetadata, saved, meta) { savedMap, metaMap ->
+            persistRecordLocked(savedMap, metaMap)
         }
+    }
+
+    /**
+     * Write the two record maps down. Caller must hold [recordLock].
+     *
+     * commit(), not apply(): this record is the only proof a finished
+     * file belongs to its track. An async apply() still queued when
+     * the process dies loses the newest finish — the file is orphaned
+     * and uncounted — while a synchronous commit under the lock means
+     * a returned remember() is durable. Finishes are infrequent and
+     * the maps are small, so the disk write costs nothing that
+     * matters next to the download that preceded it.
+     *
+     * A failed commit is retried once, then reported: false here
+     * means the in-memory record is ahead of disk, and a caller that
+     * reports a download done on that word would be lying about its
+     * durability.
+     */
+    private fun persistRecordLocked(
+        savedMap: Map<String, String>,
+        metaMap: Map<String, SavedSongMetadata>,
+    ): Boolean {
+        if (!::prefs.isInitialized) return true
+        val savedJson = json.encodeToString(serializer, savedMap)
+        val metaJson = json.encodeToString(metadataSerializer, metaMap)
+        val committed = persistWithRetry {
+            prefs.edit()
+                .putString(KEY_SAVED, savedJson)
+                .putString(KEY_SAVED_METADATA, metaJson)
+                .commit()
+        }
+        if (!committed) Log.w(TAG, "could not persist the download record")
+        return committed
     }
 
     private val recordLock = Any()
@@ -1365,8 +1427,16 @@ object Downloads {
         // Asked on every rung, not just Lossless: High keeps an addon's FLAC
         // when nothing lossy beats YouTube (see [SourceResolver.forDownload]),
         // and a FLAC already on disk is the song whatever the setting.
+        // Adopted only where identity is proven: the record already
+        // names this file for this id. A same artist/title file with no
+        // such record is a different recording until proven otherwise —
+        // adopting it by filename alone would hand this track another
+        // track's audio and alias both records onto one file. An
+        // unowned file is left alone and the transfer allocates a
+        // suffixed name beside it (see DownloadStore.reserveAndBegin).
         LOSSLESS_EXTENSIONS.firstNotNullOfOrNull { extension ->
             DownloadStore.existing(context, DownloadStore.fileNameFor(track, extension))
+                ?.takeIf { uri -> isOwnedDownload(song.videoId, uri.toString(), _saved.value) }
         }?.let { uri ->
             return@withContext Prepared(song.videoId, track, route = null, alreadyAt = uri)
         }
@@ -1426,7 +1496,7 @@ object Downloads {
         // Already there from a previous run the record lost track of — adopt it
         // rather than writing a second copy beside it.
         plan.alreadyAt?.let { uri ->
-            remember(song, track, uri)
+            check(remember(song, track, uri)) { RECORD_NOT_SAVED }
             DownloadSession.done(id)
             clear(id)
             return
@@ -1451,9 +1521,13 @@ object Downloads {
 
                 val name = DownloadStore.fileNameFor(track, route.extension)
                 val alreadyThere = DownloadStore.existing(context, name)
-                if (alreadyThere != null) {
-                    Log.d(TAG, "$name is already saved; adopting it")
-                    remember(song, track, alreadyThere)
+                if (alreadyThere != null && isOwnedDownload(id, alreadyThere.toString(), _saved.value)) {
+                    // Only this track's own recorded file may be adopted.
+                    // A same-name file recorded for another id — or for
+                    // none — is not this recording; reserveAndBegin below
+                    // allocates a suffixed name beside it instead.
+                    Log.d(TAG, "$name is already saved for $id; adopting it")
+                    check(remember(song, track, alreadyThere)) { RECORD_NOT_SAVED }
                     DownloadSession.done(id)
                     clear(id)
                     return@coroutineScope
@@ -1469,7 +1543,12 @@ object Downloads {
                 // upstream of here instead (see [keepable]), and falls back to
                 // a route that can.
                 check(route.offlineHls == null) { "Manifest downloads are saved as files, not packages" }
-                val destination = DownloadStore.begin(context, name, route.mimeType)
+                // Name claimed atomically with allocation: a parallel
+                // same-name download, or a finished same-name file
+                // belonging to another recording, pushes this one to a
+                // suffixed name with its own `.part` — never a shared
+                // destination one commit overwrites.
+                val destination = DownloadStore.reserveAndBegin(context, name, route.mimeType)
                 pending = destination
                 destination.openStream().use { sink ->
                     route.write(sink) { written, total ->
@@ -1482,7 +1561,7 @@ object Downloads {
                 val artworkUri = MediaTagger.persistArtwork(context, track.thumbnailUrl, cover)
                 val savedUri = destination.commit()
                 pending = null
-                remember(song, track, savedUri, route.downloadFormat, artworkUri)
+                check(remember(song, track, savedUri, route.downloadFormat, artworkUri)) { RECORD_NOT_SAVED }
                 DownloadSession.done(id)
                 clear(id)
                 Log.d(TAG, "saved $name")
@@ -2167,6 +2246,161 @@ internal fun shouldPruneObservedRecord(
  */
 internal fun isOwnedDownload(videoId: String, uri: String, saved: Map<String, String>): Boolean =
     saved[videoId] == uri
+
+/**
+ * True when some id other than [videoId] also records [uri] — deleting
+ * [videoId]'s save must then keep the file for that other id. Covers
+ * the deliberate music-video/catalogue alias and any same-name alias a
+ * build from before download identity was enforced left behind.
+ */
+internal fun fileStillReferenced(videoId: String, uri: String, saved: Map<String, String>): Boolean =
+    saved.any { (id, recorded) -> id != videoId && recorded == uri }
+
+/**
+ * Capture, mutate and persist the two download-record maps as one
+ * atomic step under [lock].
+ *
+ * The transforms are applied to the live maps inside the lock and
+ * [persist] is handed exactly the maps that resulted, still inside
+ * the lock — so two finishes racing on different threads serialise
+ * whole: neither transform reads a map the other is about to replace,
+ * and no older snapshot can be persisted after a newer one. Split
+ * out from [Downloads.record] so that guarantee is testable without
+ * Android preferences.
+ */
+internal fun <S, M> applyRecordUpdate(
+    lock: Any,
+    saved: MutableStateFlow<Map<String, S>>,
+    meta: MutableStateFlow<Map<String, M>>,
+    savedUpdate: (Map<String, S>) -> Map<String, S>,
+    metaUpdate: (Map<String, M>) -> Map<String, M>,
+    persist: (Map<String, S>, Map<String, M>) -> Boolean,
+): Boolean = synchronized(lock) {
+    val savedMap = saved.updateAndGet(savedUpdate)
+    val metaMap = meta.updateAndGet(metaUpdate)
+    persist(savedMap, metaMap)
+}
+
+/**
+ * One retry for a persist that reports failure: a transient disk
+ * error should not orphan a finished file, and a second failure is
+ * the caller's to surface rather than swallow.
+ */
+internal fun persistWithRetry(attempt: () -> Boolean): Boolean =
+    attempt() || attempt()
+
+/** The outcome of a delete that claimed its record; see [claimRecordForDelete]. */
+internal data class DeleteClaim(
+    val uri: String,
+    /** True when no other id still records [uri] after this claim. */
+    val lastReference: Boolean,
+    /** Meaningful only when [lastReference]: whether the bytes went. */
+    val bytesDeleted: Boolean,
+    /** Whether the final record state reached disk. */
+    val persisted: Boolean,
+    /**
+     * True only when the record is gone (and, for a last reference,
+     * the bytes with it). False means the exact record was restored
+     * visible and retryable — the caller must not record a refusal
+     * or eviction against a save that is still there.
+     */
+    val completed: Boolean,
+)
+
+/**
+ * Claim [videoId]'s record for deletion, atomically under [lock].
+ *
+ * The claim succeeds only while the live record is still exactly the
+ * observed one (uri and metadata): a replacement remembered since
+ * the caller looked is never forgotten, and its bytes are never
+ * touched — the caller gets null and the new save stands. On a
+ * claim, removal, persist and the last-reference decision happen as
+ * one step on the map the removal leaves, so two parallel deletes
+ * of aliases onto one file serialise: the first keeps the bytes for
+ * the other, the second is last and deletes them — never both
+ * keeping (orphan) and never both deleting. A new alias remembered
+ * before the claim is in that map, so its file is kept too.
+ *
+ * [deleteBytes] runs inside the lock, only for a last-reference
+ * claim: a remember racing the delete therefore cannot re-record
+ * the claimed file between the claim and the unlink and then have
+ * its bytes taken.
+ *
+ * Failure stays visible and retryable, never an invisible orphan:
+ * if the removal will not persist, the bytes are not touched and
+ * the exact record is restored; if the byte delete itself fails,
+ * the exact record and metadata are restored under the same lock
+ * and persisted again. Either way the claim reports
+ * [DeleteClaim.completed] false and a retry delete can succeed.
+ * Split out from [Downloads.delete] so the race outcomes are
+ * testable without Android preferences or files.
+ */
+internal fun <M> claimRecordForDelete(
+    lock: Any,
+    saved: MutableStateFlow<Map<String, String>>,
+    meta: MutableStateFlow<Map<String, M>>,
+    videoId: String,
+    observedUri: String,
+    observedMeta: M?,
+    persist: (Map<String, String>, Map<String, M>) -> Boolean,
+    deleteBytes: (String) -> Boolean,
+): DeleteClaim? = synchronized(lock) {
+    if (saved.value[videoId] != observedUri || meta.value[videoId] != observedMeta) {
+        return@synchronized null
+    }
+    val savedMap = saved.updateAndGet { it - videoId }
+    val metaMap = meta.updateAndGet { it - videoId }
+    val lastReference = !fileStillReferenced(videoId, observedUri, savedMap)
+
+    fun restore(): Boolean {
+        val restoredSaved = saved.updateAndGet { it + (videoId to observedUri) }
+        val restoredMeta = meta.updateAndGet {
+            if (observedMeta != null) it + (videoId to observedMeta) else it - videoId
+        }
+        return persist(restoredSaved, restoredMeta)
+    }
+
+    if (!persist(savedMap, metaMap)) {
+        // Removal ahead of disk with the bytes about to go would
+        // resurrect a record naming a deleted file — or, read the
+        // other way, lose the only visible handle on bytes that
+        // stay. Restore and let the caller retry the whole delete.
+        return@synchronized DeleteClaim(
+            uri = observedUri,
+            lastReference = lastReference,
+            bytesDeleted = false,
+            persisted = restore(),
+            completed = false,
+        )
+    }
+    if (!lastReference) {
+        return@synchronized DeleteClaim(
+            uri = observedUri,
+            lastReference = false,
+            bytesDeleted = false,
+            persisted = true,
+            completed = true,
+        )
+    }
+    val bytesDeleted = deleteBytes(observedUri)
+    if (bytesDeleted) {
+        DeleteClaim(
+            uri = observedUri,
+            lastReference = true,
+            bytesDeleted = true,
+            persisted = true,
+            completed = true,
+        )
+    } else {
+        DeleteClaim(
+            uri = observedUri,
+            lastReference = true,
+            bytesDeleted = false,
+            persisted = restore(),
+            completed = false,
+        )
+    }
+}
 
 internal fun Throwable.isOutOfSpace(): Boolean {
     var cause: Throwable? = this
