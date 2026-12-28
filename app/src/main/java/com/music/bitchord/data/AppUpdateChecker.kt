@@ -254,8 +254,7 @@ object AppUpdateChecker {
             ?.mapNotNull { asset ->
                 val name = asset["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                 val url = asset["browser_download_url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val ours = name.startsWith(prefix, ignoreCase = true) &&
-                    name.endsWith(".apk", ignoreCase = true) &&
+                val ours = isUpdateAssetName(name, prefix) &&
                     asset["state"]?.jsonPrimitive?.contentOrNull == "uploaded"
                 if (!ours) return@mapNotNull null
                 val digest = asset["digest"]?.jsonPrimitive?.contentOrNull
@@ -271,9 +270,33 @@ object AppUpdateChecker {
                 ?.let { return it }
         }
         return apks.firstOrNull { asset ->
-            asset.name.substringBeforeLast('.').substringAfter(prefix).none { it == '_' }
+            // Case-insensitive like the prefix match above: a lowercase
+            // "esei-v1.12.apk" is still the universal file.
+            asset.name.drop(prefix.length).substringBeforeLast('.').none { it == '_' }
         }
     }
+
+    /**
+     * Whether [name] is one of this app's release APKs: its prefix followed
+     * by a version (`Esei-v1.12.apk`, `Esei-v1.12_arm64-v8a.apk`).
+     *
+     * The version shape matters because the same repo also hosts dev test
+     * builds named `esei-dev-test-<sha>-arm64.apk`: those start with the
+     * phone prefix and carry no `_ABI` suffix, so a prefix-only match reads
+     * one as the universal release APK — a different package and signer
+     * that can never install over this app. Today only the test releases'
+     * prerelease flag keeps them out of the checker's way; the name itself
+     * must not match.
+     */
+    internal fun isUpdateAssetName(name: String, prefix: String): Boolean {
+        if (!name.startsWith(prefix, ignoreCase = true)) return false
+        if (!name.endsWith(".apk", ignoreCase = true)) return false
+        val rest = name.drop(prefix.length).dropLast(".apk".length)
+        return VERSION_ASSET.matches(rest)
+    }
+
+    /** `v1.12`, `1.12.1_beta2`, `v1.12_arm64-v8a` — never `dev-test-…`. */
+    private val VERSION_ASSET = Regex("""v?\d+(\.\d+)*([_-].+)?""", RegexOption.IGNORE_CASE)
 
     /**
      * Starts the download on the checker's own scope, so it keeps going when
