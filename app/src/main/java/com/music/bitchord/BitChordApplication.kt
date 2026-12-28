@@ -43,6 +43,7 @@ import com.music.bitchord.data.settings.SearchHistory
 import com.music.bitchord.data.sources.SourceRegistry
 import com.music.bitchord.data.stats.ArtistFacts
 import com.music.bitchord.data.stats.ListeningStats
+import com.music.bitchord.download.AutoSave
 import com.music.bitchord.download.Downloads
 import com.music.bitchord.download.PlaylistSync
 import com.music.bitchord.download.StorageCap
@@ -208,7 +209,22 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // the line before anything new arrives, because the cap was lowered
         // or an older build left more behind than it allows. Off the main
         // thread and after both records it reads are open.
-        CoroutineScope(Dispatchers.IO).launch { runCatching { StorageCap.enforce(this@BitChordApplication) } }
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                // Provisional only: LastPlayed may not be the queue the
+                // service actually restores (party stash / bounded
+                // context), so this seed neither certifies identity nor
+                // overwrites the service's authoritative publish. While
+                // identity is uncertain StorageCap defers; the service
+                // re-runs enforce once it publishes the restored track.
+                LastPlayed.load()?.let { snapshot ->
+                    AutoSave.seedCurrentMedia(
+                        snapshot.songs.getOrNull(snapshot.index)?.videoId,
+                    )
+                }
+                StorageCap.enforce(this@BitChordApplication)
+            }
+        }
         // After AppSettings, whose switch decides whether half of it runs.
         ArtistFacts.init(this)
         // One cache directory can only be opened once per process, and

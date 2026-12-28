@@ -128,6 +128,7 @@ import com.music.bitchord.data.model.QueueTier
 import com.music.bitchord.data.sources.SourceRegistry
 import com.music.bitchord.download.AutoSave
 import com.music.bitchord.download.Downloads
+import com.music.bitchord.download.StorageCap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicLong
@@ -1444,6 +1445,9 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // The storage cap protects the current track even paused and
+            // before the next sampler tick (see AutoSave.currentIdentity).
+            AutoSave.noteCurrentMedia(mediaItem?.mediaId)
             invalidateQueueUndo()
             // The player this fired on, which is by definition the one the
             // session is currently pointed at.
@@ -2415,6 +2419,15 @@ class PlaybackService : MediaLibraryService() {
         } else {
             restoreBoundedQueueOrLast(exoPlayer)
         }
+        // Authoritative current identity from the queue actually restored
+        // (party stash, bounded context or LastPlayed — paused included),
+        // published before listeners attach and before cap enforcement:
+        // until here identity was uncertain and the cap deferred, and a
+        // LastPlayed seed could name a different track entirely.
+        AutoSave.noteCurrentMedia(exoPlayer.currentMediaItem?.mediaId)
+        scope.launch(Dispatchers.IO) {
+            runCatching { StorageCap.enforce(this@PlaybackService) }
+        }
         if (restored) {
             publishWidgetState()
         } else {
@@ -2739,7 +2752,12 @@ class PlaybackService : MediaLibraryService() {
             // the session player at the handoff — so the incoming track is
             // levelled on its own sink before it renders a frame, and the
             // outgoing track keeps its own gain for the rest of the blend.
-            onArmIncoming = { item, nextId -> spareLoudness().track(item.mediaId, nextId) },
+            onArmIncoming = { item, nextId ->
+                // Incoming buffers from here: protect both readers until
+                // the blend settles, sampler tick or not.
+                AutoSave.noteTransitionMedia(player?.currentMediaItem?.mediaId, item.mediaId)
+                spareLoudness().track(item.mediaId, nextId)
+            },
             onArmAutoMixIncoming = ::prefetchAutoMixIncoming,
             // Both sinks, not a role: the trim is about what the pair sums to.
             onBlendHeadroom = { trim ->
@@ -2747,6 +2765,8 @@ class PlaybackService : MediaLibraryService() {
                 loudnessB.setBlendTrim(trim)
             },
             onSettled = {
+                // Blend over: only the session track remains a reader.
+                AutoSave.noteCurrentMedia(player?.currentMediaItem?.mediaId)
                 if (boundedEditState.hasPendingEdits) {
                     scope.launch {
                         applyDeferredBoundedQueueEdit()
@@ -3447,6 +3467,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun adoptPlayerForVersionSwap(outgoing: ExoPlayer, incoming: ExoPlayer) {
+        AutoSave.noteTransitionMedia(
+            outgoing.currentMediaItem?.mediaId,
+            incoming.currentMediaItem?.mediaId,
+        )
         setSessionOwner(outgoing, owns = false)
         setSessionOwner(incoming, owns = true)
 
@@ -4825,6 +4849,12 @@ class PlaybackService : MediaLibraryService() {
      * requests at once and never briefly holds none.
      */
     private fun adoptPlayer(outgoing: ExoPlayer, incoming: ExoPlayer) {
+        // No transition callback fires for a crossfade: publish both
+        // readers here, before any sampler tick (which never runs paused).
+        AutoSave.noteTransitionMedia(
+            outgoing.currentMediaItem?.mediaId,
+            incoming.currentMediaItem?.mediaId,
+        )
         setSessionOwner(outgoing, owns = false)
         setSessionOwner(incoming, owns = true)
 

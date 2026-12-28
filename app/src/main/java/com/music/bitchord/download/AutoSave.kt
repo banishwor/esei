@@ -10,6 +10,7 @@ import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -130,6 +131,73 @@ object AutoSave {
     val progress: StateFlow<Progress?> = _progress.asStateFlow()
 
     /**
+     * Which saves the player may be reading, and whether that is known.
+     *
+     * [certain] is false only before the service has published the
+     * actually-restored queue: a launch seed from LastPlayed is a guess
+     * (party stash and bounded context restore different queues), so it
+     * never makes identity certain and never overwrites an authoritative
+     * publish that raced ahead of it. While uncertain the storage cap
+     * defers eviction entirely rather than protect a stale guess.
+     * A transition protects both readers until it settles.
+     */
+    data class CurrentMediaIdentity(
+        val protectedIds: Set<String> = emptySet(),
+        val certain: Boolean = false,
+    ) {
+        /** Provisional launch seed: ignored once identity is authoritative. */
+        fun seeded(videoId: String?): CurrentMediaIdentity =
+            if (certain) this
+            else copy(protectedIds = videoId?.let(::setOf) ?: emptySet())
+
+        /** The actual current track (restore, transition, settled); null = known empty. */
+        fun authoritative(videoId: String?): CurrentMediaIdentity =
+            CurrentMediaIdentity(videoId?.let(::setOf) ?: emptySet(), certain = true)
+
+        /** Both sides of a crossfade/version-swap read until it settles. */
+        fun transition(outgoingId: String?, incomingId: String?): CurrentMediaIdentity =
+            CurrentMediaIdentity(setOfNotNull(outgoingId, incomingId), certain = true)
+
+        /**
+         * A sampler tick proves this reader, but must not drop the other
+         * side of a blend in flight, so it only ever adds.
+         */
+        fun playing(videoId: String): CurrentMediaIdentity =
+            copy(protectedIds = protectedIds + videoId, certain = true)
+    }
+
+    private val _currentIdentity = MutableStateFlow(CurrentMediaIdentity())
+
+    /**
+     * The track(s) in the player now, playing or paused, whatever their
+     * auto-save eligibility: [progress] is null for a >15-minute,
+     * Video-origin, local or paused track, but the storage cap must
+     * still never delete the save under the listener (see StorageCap).
+     * A pause deliberately does not clear it.
+     */
+    val currentIdentity: StateFlow<CurrentMediaIdentity> = _currentIdentity.asStateFlow()
+
+    /** Authoritative current track from restore/transition/settled handoff. */
+    fun noteCurrentMedia(videoId: String?) {
+        _currentIdentity.update { it.authoritative(videoId) }
+    }
+
+    /** Both readers of a transition, from arming until it settles. */
+    fun noteTransitionMedia(outgoingId: String?, incomingId: String?) {
+        _currentIdentity.update { it.transition(outgoingId, incomingId) }
+    }
+
+    /** Provisional launch seed; cannot overwrite or certify identity. */
+    fun seedCurrentMedia(videoId: String?) {
+        _currentIdentity.update { it.seeded(videoId) }
+    }
+
+    /** Sampler/conversion tick: add this reader, keep any blend partner. */
+    fun notePlayingMedia(videoId: String) {
+        _currentIdentity.update { it.playing(videoId) }
+    }
+
+    /**
      * One tick of the player's sampler, on the track that is playing.
      *
      * [durationMs] is the player's figure when it has one; the row's stated
@@ -142,6 +210,7 @@ object AutoSave {
         durationMs: Long,
         listenOnlyConverted: Boolean = false,
     ) {
+        notePlayingMedia(song.videoId)
         val current = ensureLoaded(context)
         val candidate = current.onSample(
             song = song,
@@ -163,6 +232,7 @@ object AutoSave {
      */
     @Synchronized
     fun onListenOnlyConversion(context: Context, song: Song, durationMs: Long) {
+        notePlayingMedia(song.videoId)
         val current = ensureLoaded(context)
         val candidate = current.convertNow(
             song = song,

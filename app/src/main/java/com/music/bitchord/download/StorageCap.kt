@@ -43,11 +43,32 @@ import java.io.File
  *    running — out of its own reach, however large it is: a single track
  *    bigger than the ceiling is kept, and Downloads simply sits over the
  *    line until it ages.
- *  - **Playing.** The track in the player now — asked of [AutoSave], which
- *    is fed by the same sampler and knows the playing track's ids the way
- *    the download record does.
+ *  - **Playing.** The track(s) in the player now, playing or paused —
+ *    [AutoSave.currentIdentity], published authoritatively by the
+ *    actual restore, transitions and handoffs (both readers during a
+ *    blend). Not [AutoSave.progress]: that is null for a >15-minute,
+ *    Video-origin, local or paused track, and the save under the
+ *    listener is protected whatever its eligibility. While identity
+ *    is uncertain (launch, before the restored queue is published)
+ *    eviction defers entirely: a LastPlayed guess can name the wrong
+ *    track. Re-checked at delete time, not only in the snapshot.
  *  - **In flight.** A save whose track is queued or running again — a
  *    re-download of a track already saved, replacing its file.
+ *
+ * Liked and in-flight are re-read at delete time, per candidate, like
+ * Playing: a save liked, or queued for re-download, while earlier
+ * deletions were running is protected now, whatever the snapshot said.
+ *
+ * The snapshot also ages in identity, not only in protection: a
+ * candidate replaced while earlier deletions ran is a different
+ * save from the one judged eligible, however the guards read. So
+ * eviction claims the exact records observed — uri, metadata and
+ * the file's size and modified time — atomically through
+ * [Downloads.deleteObserved], and a changed candidate is deferred
+ * untouched for a later run to judge afresh. Bytes are counted
+ * freed only when the claim actually deleted them: a refused or
+ * failed delete, and an alias whose file another id still records,
+ * free nothing and are never logged as removed.
  *
  * If only protected saves remain and the total is still over the ceiling,
  * this stops. The overage is the listener's to resolve by hand; removing a
@@ -76,11 +97,13 @@ object StorageCap {
      */
     private val gate = Mutex()
 
-    /** One file on disk: every id the record holds for it, and its facts. */
+    /** One file on disk: the exact records observed for it, and its facts. */
     private class Save(
         val uri: String,
-        val ids: List<String>,
+        val records: Map<String, ObservedSave>,
         val bytes: Long,
+        /** The file's last-modified when observed; part of its identity. */
+        val modifiedMillis: Long,
         val listenedMs: Long,
         /** When the save landed, epoch seconds; null when nothing can date it. */
         val addedSeconds: Long?,
@@ -95,6 +118,14 @@ object StorageCap {
         val capBytes = AppSettings.downloadStorageCapGb.value * BYTES_PER_GB
         var total = Downloads.savedStorageBytes()
         if (total <= capBytes) return
+        // Identity uncertain: the restored queue has not been published
+        // yet, so any guess could protect the wrong save and delete the
+        // paused restored one. Defer; the service re-runs enforce after
+        // publishing, and every later download enforces again.
+        if (!AutoSave.currentIdentity.value.certain) {
+            Log.d(TAG, "downloads are over the storage cap but current track is not known yet; deferring")
+            return
+        }
 
         val saves = snapshot(context)
         // Nothing removable, or nothing at all: the protected remainder is
@@ -108,36 +139,88 @@ object StorageCap {
         }
         for (save in candidates) {
             if (total <= capBytes) break
-            // Eviction is the cap's doing, not the listener's refusal:
-            // auto-save discounts the banked total instead of declining
-            // the track (see Downloads.delete).
-            save.ids.forEach { Downloads.delete(context, it, userInitiated = false) }
-            total -= save.bytes
-            Log.d(TAG, "removed a save over the storage cap: ${save.uri} (${save.bytes} bytes)")
+            // The snapshot ages while deletions run: a track that became
+            // current, was liked, or was queued for re-download since it
+            // was taken is protected now, whatever the snapshot said.
+            // Re-read all three per candidate, at delete time.
+            // Over-protection only delays the cap.
+            val identity = AutoSave.currentIdentity.value
+            val protectedUris = identity.protectedIds
+                .mapNotNull { Downloads.saved.value[it] }.toSet()
+            if (!shouldEvict(
+                    save.records.keys.toList(), save.uri, identity, protectedUris,
+                    likedUris = OfflinePlaylists.liked.value,
+                    likedIds = likedIdsNow(),
+                    inFlightIds = inFlightIdsNow(),
+                )
+            ) continue
+            // Claim the exact records the snapshot judged, all of
+            // them at once: if any was replaced while earlier
+            // deletions ran, or the file itself changed, or another
+            // id now records the file so removing these would free
+            // no bytes, the claim refuses untouched and this save
+            // is deferred to a later run's fresh judgement.
+            // Eviction is the cap's doing, not the listener's
+            // refusal: auto-save discounts the banked total instead
+            // of declining the track (see Downloads.deleteObserved).
+            val claim = Downloads.deleteObserved(
+                context, save.records, userInitiated = false, onlyIfLastReference = true,
+            ) {
+                val file = Uri.parse(save.uri).path?.let(::File)
+                file != null && file.length() == save.bytes &&
+                    file.lastModified() == save.modifiedMillis
+            }
+            val freed = freedBytes(save.bytes, claim)
+            if (freed > 0) {
+                total -= freed
+                Log.d(TAG, "removed a save over the storage cap: ${save.uri} ($freed bytes)")
+            } else {
+                // Truthful status: nothing was freed, whatever the
+                // snapshot promised. The total stands, later
+                // candidates still get their turn, and the next run
+                // re-judges this save from a fresh snapshot.
+                Log.d(
+                    TAG,
+                    when {
+                        claim == null ->
+                            "kept a save over the storage cap: its record changed " +
+                                "or another id records it: ${save.uri}"
+                        !claim.completed ->
+                            "kept a save over the storage cap: delete failed, " +
+                                "record restored: ${save.uri}"
+                        else ->
+                            "kept a save over the storage cap: bytes not freed: ${save.uri}"
+                    },
+                )
+            }
         }
     }
 
     /** Every encrypted save on disk, with the facts the order and guards are read from. */
     private suspend fun snapshot(context: Context): List<Save> {
-        val recorded = Downloads.saved.value
+        // Uri and metadata as one observation, so the records handed
+        // back at delete time are the records judged here.
+        val recorded = Downloads.savedRecordsSnapshot()
         val added = Downloads.savedAddedSeconds()
         val listening = listeningTotals()
         val likedUris = OfflinePlaylists.liked.value
-        val likedIds = LikeState.overrides.value
-            .filterValues { it == LikeStatus.LIKE }.keys
-        val inFlight = Downloads.active.value
-            .filterValues { it is DownloadState.Queued || it is DownloadState.Running }.keys
+        val likedIds = likedIdsNow()
+        val inFlight = inFlightIdsNow()
         // The playing track under the id the queue knows it by, and the save
         // it resolves to: a music video and the catalogue track it was saved
         // as are two ids for one file, and either can be the one playing.
-        val playingId = AutoSave.progress.value?.song?.videoId
-        val playingUri = playingId?.let { Downloads.verifiedSavedUri(it) }
+        val identity = AutoSave.currentIdentity.value
+        // Read-only record lookup: alias uris, without the pruning
+        // side effect a verified lookup would carry into a passive check.
+        val protectedUris = identity.protectedIds
+            .mapNotNull { Downloads.saved.value[it] }.toSet()
         val nowSeconds = System.currentTimeMillis() / 1_000
 
         return recorded.entries
-            .filter { (_, uriString) -> isEncryptedSave(uriString) }
-            .groupBy({ it.value }, { it.key })
-            .mapNotNull { (uriString, ids) ->
+            .filter { (_, record) -> isEncryptedSave(record.uri) }
+            .groupBy({ it.value.uri }, { it.key to it.value })
+            .mapNotNull { (uriString, entries) ->
+                val ids = entries.map { it.first }
                 val file = Uri.parse(uriString).path?.let(::File) ?: return@mapNotNull null
                 // The youngest date any of the file's ids claims: the aliases
                 // were written together and agree, and where they somehow
@@ -145,16 +228,18 @@ object StorageCap {
                 val addedSeconds = ids.mapNotNull { added[it] }.maxOrNull()
                 Save(
                     uri = uriString,
-                    ids = ids,
+                    records = entries.toMap(),
                     bytes = file.length(),
+                    modifiedMillis = file.lastModified(),
                     listenedMs = ids.sumOf { listening[it] ?: 0L },
                     addedSeconds = addedSeconds,
                     protected =
                         uriString in likedUris ||
                             ids.any { it in likedIds } ||
                             ids.any { it in inFlight } ||
-                            (playingId != null && playingId in ids) ||
-                            (playingUri != null && playingUri == uriString) ||
+                            !identity.certain ||
+                            ids.any { it in identity.protectedIds } ||
+                            uriString in protectedUris ||
                             // Undated counts as protected rather than as
                             // ancient: nothing dates it, so nothing may
                             // pronounce it a week old.
@@ -173,6 +258,53 @@ object StorageCap {
         }
         return totals
     }
+
+    /** Ids rated LIKE on the account this session, read fresh. */
+    private fun likedIdsNow(): Set<String> = LikeState.overrides.value
+        .filterValues { it == LikeStatus.LIKE }.keys
+
+    /** Ids queued or running again (a re-download replacing the file), read fresh. */
+    private fun inFlightIdsNow(): Set<String> = Downloads.active.value
+        .filterValues { it is DownloadState.Queued || it is DownloadState.Running }.keys
+
+    /**
+     * May this save be evicted, given the facts *now*? Never while
+     * identity is uncertain. The save is a current reader's when any id
+     * matches — a music video and the catalogue track it was saved as
+     * are two ids for one file, hence [protectedUris] beside the ids.
+     * Liked (by uri or by id) and in-flight are judged on the values
+     * passed in, which the delete loop re-reads per candidate: a save
+     * liked or queued after the snapshot is spared.
+     */
+    internal fun shouldEvict(
+        ids: List<String>,
+        uri: String,
+        identity: AutoSave.CurrentMediaIdentity,
+        protectedUris: Set<String>,
+        likedUris: Set<String> = emptySet(),
+        likedIds: Set<String> = emptySet(),
+        inFlightIds: Set<String> = emptySet(),
+    ): Boolean = identity.certain &&
+        ids.none { it in identity.protectedIds } &&
+        uri !in protectedUris &&
+        uri !in likedUris &&
+        ids.none { it in likedIds } &&
+        ids.none { it in inFlightIds }
+
+    /**
+     * Bytes an eviction claim actually freed: [bytes] only when the
+     * claim completed as the file's last reference and the bytes
+     * went with it. A refused claim (record changed, surviving
+     * alias), a failed delete restored visible, and an alias-only
+     * removal all free nothing, however large the snapshot said
+     * the save was — the running total and the log must say so.
+     */
+    internal fun freedBytes(bytes: Long, claim: DeleteClaim?): Long =
+        if (claim != null && claim.completed && claim.lastReference && claim.bytesDeleted) {
+            bytes
+        } else {
+            0L
+        }
 
     private fun isEncryptedSave(uriString: String): Boolean =
         EncryptedStore.isStorePath(runCatching { Uri.parse(uriString).path }.getOrNull())
