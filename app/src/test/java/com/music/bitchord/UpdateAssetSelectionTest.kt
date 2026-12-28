@@ -44,6 +44,44 @@ class UpdateAssetSelectionTest {
     }
 
     @Test
+    fun `a dev test asset is never the universal release APK`() {
+        // The exact shape published for phone-test builds: it starts with
+        // the phone prefix and has no _ABI suffix, so a prefix-only match
+        // used to read it as the universal file.
+        val devOnly = Json.parseToJsonElement(
+            """{"assets":[${apk("esei-dev-test-c550f732-arm64.apk")}]}""",
+        ).jsonObject
+        assertNull(AppUpdateChecker.selectUpdateApk(devOnly, listOf("arm64-v8a"), "Esei-"))
+        assertEquals(false, AppUpdateChecker.isUpdateAssetName("esei-dev-test-c550f732-arm64.apk", "Esei-"))
+        assertEquals(false, AppUpdateChecker.isUpdateAssetName("Esei-dev.apk", "Esei-"))
+    }
+
+    @Test
+    fun `a dev test asset beside the release APKs is skipped`() {
+        val mixed = Json.parseToJsonElement(
+            """{"assets":[${apk("esei-dev-test-c550f732-arm64.apk")},${apk("Esei-v1.12.apk")}]}""",
+        ).jsonObject
+        assertEquals(
+            "Esei-v1.12.apk",
+            AppUpdateChecker.selectUpdateApk(mixed, listOf("arm64-v8a"), "Esei-")?.name,
+        )
+    }
+
+    @Test
+    fun `version shaped names match in any case`() {
+        assertEquals(true, AppUpdateChecker.isUpdateAssetName("Esei-v1.12.apk", "Esei-"))
+        assertEquals(true, AppUpdateChecker.isUpdateAssetName("esei-v1.12_arm64-v8a.apk", "Esei-"))
+        assertEquals(true, AppUpdateChecker.isUpdateAssetName("Esei-1.12.1-beta2.apk", "Esei-"))
+        val lowercase = Json.parseToJsonElement(
+            """{"assets":[${apk("esei-v1.12.apk")}]}""",
+        ).jsonObject
+        assertEquals(
+            "esei-v1.12.apk",
+            AppUpdateChecker.selectUpdateApk(lowercase, listOf("arm64-v8a"), "Esei-")?.name,
+        )
+    }
+
+    @Test
     fun `a different or unreadable package is refused, never thrown`() {
         assertEquals(true, AppUpdateChecker.isExpectedPackage("com.music.bitchord", "com.music.bitchord"))
         // A dev build offered the release APK.
