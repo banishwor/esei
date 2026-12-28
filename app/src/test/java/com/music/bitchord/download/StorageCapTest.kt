@@ -1,5 +1,6 @@
 package com.music.bitchord.download
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -167,5 +168,39 @@ class StorageCapTest {
         val settled = armed.playing("b").authoritative("b")
         assertFalse(evictable("b", settled))
         assertTrue(evictable("a", settled))
+    }
+
+    @Test
+    fun freedBytesOnlyWhenClaimActuallyDeletedTheBytes() {
+        // Lucy #68 integration: the cap deducted the snapshot size
+        // and logged "removed" whatever the delete did. Only a
+        // completed last-reference claim whose bytes went frees
+        // anything; refused, failed and alias-only free nothing.
+        val uri = "file:///a.enc"
+        assertEquals(
+            1_000L,
+            StorageCap.freedBytes(
+                1_000L,
+                DeleteClaim(uri, lastReference = true, bytesDeleted = true,
+                    persisted = true, completed = true),
+            ),
+        )
+        assertEquals(0L, StorageCap.freedBytes(1_000L, null))
+        assertEquals(
+            0L,
+            StorageCap.freedBytes(
+                1_000L,
+                DeleteClaim(uri, lastReference = true, bytesDeleted = false,
+                    persisted = true, completed = false),
+            ),
+        )
+        assertEquals(
+            0L,
+            StorageCap.freedBytes(
+                1_000L,
+                DeleteClaim(uri, lastReference = false, bytesDeleted = false,
+                    persisted = true, completed = true),
+            ),
+        )
     }
 }

@@ -652,33 +652,68 @@ object Downloads {
         context: Context,
         videoId: String,
         userInitiated: Boolean = true,
-    ): Boolean = withContext(Dispatchers.IO) {
-        val recorded = _saved.value[videoId] ?: return@withContext false
-        val observedMeta = _savedMetadata.value[videoId]
-        // Claim first, atomically: the observed record is removed only
-        // if it is still exactly that record, and whether it was the
-        // last one naming its file is decided on the map that removal
-        // leaves — all under recordLock, bytes included, so a parallel
-        // alias delete cannot orphan the file and a fresh remember
-        // cannot be forgotten or have its bytes taken by this delete.
-        // One file can still answer to two ids — a music video and its
-        // catalogue track deliberately share one, and a pre-identity-fix
-        // same-name adoption could alias two recordings onto one file —
-        // so only the last referencing claim deletes the bytes.
-        val claim = claimRecordForDelete(
-            recordLock, _saved, _savedMetadata, videoId, recorded, observedMeta,
+    ): Boolean {
+        val observed = savedRecordsSnapshot()[videoId] ?: return false
+        return deleteObserved(context, mapOf(videoId to observed), userInitiated)?.completed == true
+    }
+
+    /**
+     * Every saved record as one consistent observation — uri and
+     * metadata together, read under [recordLock] so the pair can
+     * never straddle a remember. A caller that decides on this
+     * snapshot (the storage cap) hands the exact records back to
+     * [deleteObserved], which refuses if any has since changed.
+     */
+    internal fun savedRecordsSnapshot(): Map<String, ObservedSave> = synchronized(recordLock) {
+        _saved.value.mapValues { (id, uri) -> ObservedSave(uri, _savedMetadata.value[id]) }
+    }
+
+    /**
+     * Delete exactly the records [observed] names — all of them, one
+     * file — and nothing that has replaced them since they were
+     * observed. Null means refused untouched: a record changed, the
+     * file itself changed ([stillObserved], judged inside the claim
+     * lock), or [onlyIfLastReference] and another id still records
+     * the file, so removing these would free no bytes. An
+     * uncompleted claim means the bytes or the removal persist
+     * failed and the exact records were restored visible and
+     * retryable. Refusal and eviction are recorded only on a
+     * completed claim: neither is this delete's to record against a
+     * replacement save, or against one that is still there.
+     */
+    internal suspend fun deleteObserved(
+        context: Context,
+        observed: Map<String, ObservedSave>,
+        userInitiated: Boolean,
+        onlyIfLastReference: Boolean = false,
+        stillObserved: () -> Boolean = { true },
+    ): DeleteClaim? = withContext(Dispatchers.IO) {
+        // Claim first, atomically: the observed records are removed
+        // only if they are still exactly those records, and whether
+        // they were the last ones naming their file is decided on
+        // the map that removal leaves — all under recordLock, bytes
+        // included, so a parallel alias delete cannot orphan the
+        // file and a fresh remember cannot be forgotten or have its
+        // bytes taken by this delete. One file can still answer to
+        // two ids — a music video and its catalogue track
+        // deliberately share one, and a pre-identity-fix same-name
+        // adoption could alias two recordings onto one file — so
+        // only the last referencing claim deletes the bytes.
+        val claim = claimRecordsForDelete(
+            recordLock, _saved, _savedMetadata,
+            observed.mapValues { (_, record) -> record.uri to record.meta },
             persist = { savedMap, metaMap -> persistRecordLocked(savedMap, metaMap) },
             deleteBytes = { uri -> DownloadStore.delete(context, uri.toUri()) },
-        ) ?: return@withContext false
-        // No claim means the record changed under us — a replacement
-        // save stands, and neither a refusal nor an eviction discount
-        // is this delete's to record against it. An uncompleted claim
-        // means the bytes or the removal persist failed and the exact
-        // record was restored visible and retryable; same rule.
-        if (!claim.completed) return@withContext false
-        if (userInitiated) AutoSave.onDeclined(context, videoId)
-        else AutoSave.onEvicted(context, videoId)
-        if (claim.lastReference) claim.bytesDeleted else true
+            onlyIfLastReference = onlyIfLastReference,
+            stillObserved = stillObserved,
+        ) ?: return@withContext null
+        if (claim.completed) {
+            observed.keys.forEach { videoId ->
+                if (userInitiated) AutoSave.onDeclined(context, videoId)
+                else AutoSave.onEvicted(context, videoId)
+            }
+        }
+        claim
     }
 
     private fun forget(videoId: String) {
@@ -2289,6 +2324,12 @@ internal fun <S, M> applyRecordUpdate(
 internal fun persistWithRetry(attempt: () -> Boolean): Boolean =
     attempt() || attempt()
 
+/** One saved record exactly as observed: its uri and its metadata. */
+internal data class ObservedSave(
+    val uri: String,
+    val meta: SavedSongMetadata?,
+)
+
 /** The outcome of a delete that claimed its record; see [claimRecordForDelete]. */
 internal data class DeleteClaim(
     val uri: String,
@@ -2308,18 +2349,26 @@ internal data class DeleteClaim(
 )
 
 /**
- * Claim [videoId]'s record for deletion, atomically under [lock].
+ * Claim the observed records for deletion, atomically under [lock].
+ * Every entry of [observed] — id to (uri, metadata), all naming one
+ * file — must still be exactly the live record, and [stillObserved]
+ * (the file itself unchanged, for callers whose snapshot ages) must
+ * still hold, judged inside the lock: a replacement remembered
+ * since the caller looked is never forgotten, and its bytes are
+ * never touched — the caller gets null, everything untouched, and
+ * the new save stands. Uri+metadata equality alone is not identity
+ * (deterministic names reuse the path, a re-download reuses the
+ * date-added), which is what [stillObserved] is for.
  *
- * The claim succeeds only while the live record is still exactly the
- * observed one (uri and metadata): a replacement remembered since
- * the caller looked is never forgotten, and its bytes are never
- * touched — the caller gets null and the new save stands. On a
- * claim, removal, persist and the last-reference decision happen as
- * one step on the map the removal leaves, so two parallel deletes
- * of aliases onto one file serialise: the first keeps the bytes for
- * the other, the second is last and deletes them — never both
+ * On a claim, removal of every observed id, persist and the
+ * last-reference decision happen as one step, so parallel deletes
+ * of aliases onto one file serialise: the first keeps the bytes
+ * for the other, the second is last and deletes them — never both
  * keeping (orphan) and never both deleting. A new alias remembered
- * before the claim is in that map, so its file is kept too.
+ * before the claim is in the map, so its file is kept too; with
+ * [onlyIfLastReference] such a claim is refused whole instead,
+ * for a caller (the storage cap) that gains nothing from removing
+ * records whose bytes stay.
  *
  * [deleteBytes] runs inside the lock, only for a last-reference
  * claim: a remember racing the delete therefore cannot re-record
@@ -2328,34 +2377,49 @@ internal data class DeleteClaim(
  *
  * Failure stays visible and retryable, never an invisible orphan:
  * if the removal will not persist, the bytes are not touched and
- * the exact record is restored; if the byte delete itself fails,
- * the exact record and metadata are restored under the same lock
- * and persisted again. Either way the claim reports
+ * the exact records are restored; if the byte delete itself
+ * fails, the exact records and metadata are restored under the
+ * same lock and persisted again. Either way the claim reports
  * [DeleteClaim.completed] false and a retry delete can succeed.
- * Split out from [Downloads.delete] so the race outcomes are
- * testable without Android preferences or files.
+ * Split out from [Downloads.deleteObserved] so the race outcomes
+ * are testable without Android preferences or files.
  */
-internal fun <M> claimRecordForDelete(
+internal fun <M> claimRecordsForDelete(
     lock: Any,
     saved: MutableStateFlow<Map<String, String>>,
     meta: MutableStateFlow<Map<String, M>>,
-    videoId: String,
-    observedUri: String,
-    observedMeta: M?,
+    observed: Map<String, Pair<String, M?>>,
     persist: (Map<String, String>, Map<String, M>) -> Boolean,
     deleteBytes: (String) -> Boolean,
+    onlyIfLastReference: Boolean = false,
+    stillObserved: () -> Boolean = { true },
 ): DeleteClaim? = synchronized(lock) {
-    if (saved.value[videoId] != observedUri || meta.value[videoId] != observedMeta) {
+    if (observed.isEmpty()) return@synchronized null
+    val uri = observed.values.first().first
+    if (observed.values.any { it.first != uri }) return@synchronized null
+    if (!stillObserved()) return@synchronized null
+    if (observed.any { (id, record) ->
+            saved.value[id] != record.first || meta.value[id] != record.second
+        }
+    ) {
         return@synchronized null
     }
-    val savedMap = saved.updateAndGet { it - videoId }
-    val metaMap = meta.updateAndGet { it - videoId }
-    val lastReference = !fileStillReferenced(videoId, observedUri, savedMap)
+    // Decided on the map removal would leave, before anything is
+    // removed, so an only-if-last claim can refuse untouched.
+    val lastReference = (saved.value - observed.keys).values.none { it == uri }
+    if (onlyIfLastReference && !lastReference) return@synchronized null
+
+    val savedMap = saved.updateAndGet { it - observed.keys }
+    val metaMap = meta.updateAndGet { it - observed.keys }
 
     fun restore(): Boolean {
-        val restoredSaved = saved.updateAndGet { it + (videoId to observedUri) }
+        val restoredSaved = saved.updateAndGet {
+            it + observed.mapValues { (_, record) -> record.first }
+        }
         val restoredMeta = meta.updateAndGet {
-            if (observedMeta != null) it + (videoId to observedMeta) else it - videoId
+            (it - observed.keys) + observed.mapNotNull { (id, record) ->
+                record.second?.let { observedMeta -> id to observedMeta }
+            }
         }
         return persist(restoredSaved, restoredMeta)
     }
@@ -2366,7 +2430,7 @@ internal fun <M> claimRecordForDelete(
         // other way, lose the only visible handle on bytes that
         // stay. Restore and let the caller retry the whole delete.
         return@synchronized DeleteClaim(
-            uri = observedUri,
+            uri = uri,
             lastReference = lastReference,
             bytesDeleted = false,
             persisted = restore(),
@@ -2375,17 +2439,17 @@ internal fun <M> claimRecordForDelete(
     }
     if (!lastReference) {
         return@synchronized DeleteClaim(
-            uri = observedUri,
+            uri = uri,
             lastReference = false,
             bytesDeleted = false,
             persisted = true,
             completed = true,
         )
     }
-    val bytesDeleted = deleteBytes(observedUri)
+    val bytesDeleted = deleteBytes(uri)
     if (bytesDeleted) {
         DeleteClaim(
-            uri = observedUri,
+            uri = uri,
             lastReference = true,
             bytesDeleted = true,
             persisted = true,
@@ -2393,7 +2457,7 @@ internal fun <M> claimRecordForDelete(
         )
     } else {
         DeleteClaim(
-            uri = observedUri,
+            uri = uri,
             lastReference = true,
             bytesDeleted = false,
             persisted = restore(),
@@ -2401,6 +2465,24 @@ internal fun <M> claimRecordForDelete(
         )
     }
 }
+
+/** [claimRecordsForDelete] for the one record [videoId] names. */
+internal fun <M> claimRecordForDelete(
+    lock: Any,
+    saved: MutableStateFlow<Map<String, String>>,
+    meta: MutableStateFlow<Map<String, M>>,
+    videoId: String,
+    observedUri: String,
+    observedMeta: M?,
+    persist: (Map<String, String>, Map<String, M>) -> Boolean,
+    deleteBytes: (String) -> Boolean,
+    onlyIfLastReference: Boolean = false,
+    stillObserved: () -> Boolean = { true },
+): DeleteClaim? = claimRecordsForDelete(
+    lock, saved, meta,
+    mapOf(videoId to (observedUri to observedMeta)),
+    persist, deleteBytes, onlyIfLastReference, stillObserved,
+)
 
 internal fun Throwable.isOutOfSpace(): Boolean {
     var cause: Throwable? = this

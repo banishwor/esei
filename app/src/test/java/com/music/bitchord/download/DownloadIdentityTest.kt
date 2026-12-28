@@ -370,4 +370,119 @@ class DownloadIdentityTest {
         assertTrue(meta.value.isEmpty())
         assertEquals(saved.value, persistedStates.last())
     }
+
+    @Test
+    fun `cap claim refuses whole when one observed alias was replaced`() {
+        // Lucy #68 integration: the cap snapshot judged A+B on one
+        // file; B was then replaced while earlier deletions ran.
+        // Claiming by id alone would remove the replacement on the
+        // snapshot's eligibility. The exact-record claim refuses
+        // whole: neither record is touched, no bytes deleted.
+        val lock = Any()
+        val uri = "file:///x.m4a"
+        val saved = MutableStateFlow(mapOf("song-a" to uri, "song-b" to uri))
+        val meta = MutableStateFlow(mapOf("song-a" to "meta-a", "song-b" to "meta-b"))
+        val observed = mapOf(
+            "song-a" to (uri to "meta-a"),
+            "song-b" to (uri to "meta-b"),
+        )
+        applyRecordUpdate(
+            lock, saved, meta,
+            savedUpdate = { it + ("song-b" to "file:///x-new.m4a") },
+            metaUpdate = { it + ("song-b" to "meta-b-new") },
+        ) { _, _ -> true }
+
+        var byteDeletes = 0
+        val claim = claimRecordsForDelete(
+            lock, saved, meta, observed,
+            persist = { _, _ -> true },
+            deleteBytes = { byteDeletes++; true },
+            onlyIfLastReference = true,
+        )
+        assertNull(claim)
+        assertEquals(0, byteDeletes)
+        assertEquals(uri, saved.value["song-a"])
+        assertEquals("meta-a", meta.value["song-a"])
+        assertEquals("file:///x-new.m4a", saved.value["song-b"])
+        assertEquals("meta-b-new", meta.value["song-b"])
+
+        // Same refusal when the file itself changed under an
+        // identical-looking record (same path, same metadata):
+        // stillObserved is judged inside the claim lock.
+        val fileClaim = claimRecordsForDelete(
+            lock, saved, meta,
+            mapOf("song-a" to (uri to "meta-a")),
+            persist = { _, _ -> true },
+            deleteBytes = { byteDeletes++; true },
+            onlyIfLastReference = true,
+            stillObserved = { false },
+        )
+        assertNull(fileClaim)
+        assertEquals(0, byteDeletes)
+        assertEquals(uri, saved.value["song-a"])
+    }
+
+    @Test
+    fun `only-if-last claim refuses when a surviving alias keeps the bytes`() {
+        // A new alias recorded after the snapshot means removing
+        // the observed ids would free no bytes. The cap's claim
+        // refuses untouched rather than stripping records for
+        // nothing; the plain claim still removes its own alias.
+        val lock = Any()
+        val uri = "file:///x.m4a"
+        val saved = MutableStateFlow(
+            mapOf("song-a" to uri, "song-b" to uri, "song-c" to uri),
+        )
+        val meta = MutableStateFlow(
+            mapOf("song-a" to "meta-a", "song-b" to "meta-b", "song-c" to "meta-c"),
+        )
+        var byteDeletes = 0
+        val claim = claimRecordsForDelete(
+            lock, saved, meta,
+            mapOf("song-a" to (uri to "meta-a"), "song-b" to (uri to "meta-b")),
+            persist = { _, _ -> true },
+            deleteBytes = { byteDeletes++; true },
+            onlyIfLastReference = true,
+        )
+        assertNull(claim)
+        assertEquals(0, byteDeletes)
+        assertEquals(3, saved.value.size)
+        assertEquals(3, meta.value.size)
+    }
+
+    @Test
+    fun `failed byte delete restores every alias record and retry frees`() {
+        val lock = Any()
+        val uri = "file:///x.m4a"
+        val saved = MutableStateFlow(mapOf("song-a" to uri, "song-b" to uri))
+        val meta = MutableStateFlow(mapOf("song-a" to "meta-a", "song-b" to "meta-b"))
+        val observed = mapOf(
+            "song-a" to (uri to "meta-a"),
+            "song-b" to (uri to "meta-b"),
+        )
+        val failed = claimRecordsForDelete(
+            lock, saved, meta, observed,
+            persist = { _, _ -> true },
+            deleteBytes = { false },
+            onlyIfLastReference = true,
+        )
+        assertNotNull(failed)
+        assertFalse(failed!!.completed)
+        assertFalse(failed.bytesDeleted)
+        assertEquals(mapOf("song-a" to uri, "song-b" to uri), saved.value)
+        assertEquals(mapOf("song-a" to "meta-a", "song-b" to "meta-b"), meta.value)
+
+        val retried = claimRecordsForDelete(
+            lock, saved, meta, observed,
+            persist = { _, _ -> true },
+            deleteBytes = { true },
+            onlyIfLastReference = true,
+        )
+        assertNotNull(retried)
+        assertTrue(retried!!.completed)
+        assertTrue(retried.lastReference)
+        assertTrue(retried.bytesDeleted)
+        assertTrue(saved.value.isEmpty())
+        assertTrue(meta.value.isEmpty())
+    }
 }
