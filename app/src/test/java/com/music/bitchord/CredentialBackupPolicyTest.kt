@@ -33,6 +33,27 @@ class CredentialBackupPolicyTest {
     }
 
     @Test
+    fun `downloaded media is excluded from backup and device transfer`() {
+        // esei-downloads is ciphertext under a Keystore key that never
+        // leaves the phone (EncryptedStore), so a restore elsewhere is
+        // gigabytes that can never be decrypted; offline-hls packages are
+        // the same bulk. Both must be excluded in the legacy rules and in
+        // each of cloud-backup and device-transfer, hence the counts.
+        val dirs = listOf("esei-downloads/", "offline-hls/")
+        val backup = rules("backup_rules.xml")
+        dirs.forEach { dir ->
+            assertTrue("$dir missing from backup_rules", backup.contains("""path="$dir""""))
+        }
+        val extraction = rules("data_extraction_rules.xml")
+        dirs.forEach { dir ->
+            assertTrue(
+                "$dir must be excluded from cloud-backup and device-transfer",
+                extraction.split("""path="$dir"""").size - 1 == 2,
+            )
+        }
+    }
+
+    @Test
     fun `settings stay in backup now that their credentials live in AuthStore`() {
         // AppSettings moves every credential into the encrypted AuthStore
         // (moveSecretsOutOfSettings), so the settings file itself is safe to

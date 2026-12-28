@@ -35,4 +35,14 @@
     <!-- Other devices' listening and what this one last uploaded: Drive sync's, and re-fetched from Drive. -->
     <exclude domain="file" path="listening-peers/" />
     <exclude domain="file" path="listening-synced/" />
+    <!-- Downloaded media stays on this phone. esei-downloads is encrypted
+         under a Keystore key that never leaves the device (see
+         EncryptedStore), so a restore anywhere else lands gigabytes that
+         can never be decrypted; offline-hls packages are the same bulk
+         without the encryption. Either one also blows the Auto Backup
+         size cap and takes the settings backup down with it. The records
+         in bitchord_settings still restore, and a record whose file is
+         missing is pruned rather than claimed saved. -->
+    <exclude domain="file" path="esei-downloads/" />
+    <exclude domain="file" path="offline-hls/" />
 </full-backup-content>
