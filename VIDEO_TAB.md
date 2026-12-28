@@ -34,7 +34,11 @@ main `e26e2b28`).
    download is audio-only everywhere. Watching writes no video bytes.
 2. **Intent decides auto-save:** browsing the Video tab while a song
    plays keeps auto-save counting. Deliberately watching (watch page or
-   PiP) pauses it. "Listen only" or closing PiP resumes it.
+   PiP) pauses it. "Listen only" or closing PiP resumes it. The
+   conversion latch is persisted (`watch_latch` in AppSettings):
+   kill/reboot after Listen only or PiP close restores the queue
+   converted, and a dismissed PiP always leaves the mini player
+   as a control surface.
 3. **Presentation follows place:** music side uses the classic
    BitChord-style player; Video tab uses the watch-page style. Same
    track, place decides the look. "Listen only" converts to music

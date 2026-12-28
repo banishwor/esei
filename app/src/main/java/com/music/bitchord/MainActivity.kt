@@ -2789,8 +2789,13 @@ private fun BitChordApp(
     // no mini player — the picture is already here. It returns on any
     // other tab, where it is the only sign the video is still playing.
     val onWatchPage = videoTabEnabled && showWatchPage && selectedTab == TAB_VIDEO
+    // A dismissed PiP must always leave one control surface: if
+    // the dismissal outlived the context that caused it (a stale
+    // saved id, a restored queue), the mini player stands in
+    // rather than the Video tab showing neither window nor bar.
     val hideMiniPlayer = onWatchPage || (videoTabEnabled && selectedTab == TAB_VIDEO &&
-        player.song?.isVideoWatchRow == true && MusicOnlyPlayback.watchContextActive())
+        player.song?.isVideoWatchRow == true && MusicOnlyPlayback.watchContextActive() &&
+        player.song?.videoId != watchPipDismissedId)
     val listPadding = PaddingValues(
         top = topBarContentPadding(),
         bottom = if (player.song != null && !hideMiniPlayer) 210.dp else 140.dp,

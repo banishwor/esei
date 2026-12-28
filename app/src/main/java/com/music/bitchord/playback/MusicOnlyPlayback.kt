@@ -89,8 +89,29 @@ object MusicOnlyPlayback {
 
     private val watchContext = MutableStateFlow(WatchContext())
 
+    /**
+     * The latch is persisted (AppSettings) so a kill/reboot after
+     * "Listen only" or closing the PiP restores the queue in the
+     * music place instead of reactivating the watch context off
+     * the restored rows' marker — picture back, auto-save paused
+     * again. Seeded once, lazily, because this object can be
+     * touched before AppSettings has read its preferences; until
+     * then the latch is unknown, not absent.
+     */
+    private var latchRestored = false
+
+    private fun ensureLatchRestored() {
+        if (latchRestored) return
+        val stored = AppSettings.watchLatchOrNull() ?: return
+        latchRestored = true
+        watchContext.value = WatchContext.restored(WatchLatch.fromName(stored))
+    }
+
     /** Live watch-context read, for Compose and the mini player. */
-    fun watchContextActive(): Boolean = decisions >= 0 && watchContext.value.active
+    fun watchContextActive(): Boolean {
+        ensureLatchRestored()
+        return decisions >= 0 && watchContext.value.active
+    }
 
     /**
      * The listener deliberately opened a video to watch — a feed,
@@ -154,8 +175,10 @@ object MusicOnlyPlayback {
      * counting); deliberately tapping a video to watch there, or a
      * non-watch track, ends it.
      */
-    fun isListenOnlyConverted(song: Song): Boolean =
-        song.isVideoTabOrigin && song.isVideoWatchRow && watchContext.value.converted
+    fun isListenOnlyConverted(song: Song): Boolean {
+        ensureLatchRestored()
+        return song.isVideoTabOrigin && song.isVideoWatchRow && watchContext.value.converted
+    }
 
     /** Playback became [song]: the flag follows the queue's marker. */
     fun onCurrentSong(song: Song?) = decide {
@@ -176,7 +199,11 @@ object MusicOnlyPlayback {
     val pictureChanges: Flow<Unit> = combine(overrides, settled, watchContext) { _, _, _ -> }
 
     private fun decide(change: () -> Unit) {
+        ensureLatchRestored()
+        val before = watchContext.value
         change()
+        val after = watchContext.value
+        if (after != before) AppSettings.setWatchLatch(after.latch().name)
         decisions++
     }
 
@@ -188,9 +215,11 @@ object MusicOnlyPlayback {
      * the watch page keeps the picture (mini player included) until
      * Listen only or a non-watch track ends the context.
      */
-    fun isActive(): Boolean =
-        AppSettings.preferMusicOnly.value && !ListenTogether.state.value.inParty &&
+    fun isActive(): Boolean {
+        ensureLatchRestored()
+        return AppSettings.preferMusicOnly.value && !ListenTogether.state.value.inParty &&
             !watchContext.value.active
+    }
 
     /**
      * Whether [videoId], a music video, shows its picture rather than its artwork.
@@ -202,6 +231,7 @@ object MusicOnlyPlayback {
      * itself is changed, which resets it.
      */
     fun showsPicture(videoId: String): Boolean {
+        ensureLatchRestored()
         // [decisions] is read only so that Compose re-asks when it moves.
         if (decisions < 0) return false
         // A converted queue keeps the picture off by default, in
@@ -387,6 +417,41 @@ data class WatchContext(
         !isWatchRow -> WatchContext()
         suppressed -> this
         else -> copy(active = true)
+    }
+
+    /** The part of this state that must survive process death. */
+    fun latch(): WatchLatch = when {
+        converted -> WatchLatch.CONVERTED
+        suppressed -> WatchLatch.SUPPRESSED
+        else -> WatchLatch.NONE
+    }
+
+    companion object {
+        /**
+         * The context a persisted [latch] restores to before the
+         * queue's first row is judged: a converted queue comes
+         * back in the music place (picture off, auto-save
+         * applying), a mode-flip suppression stays suppressed,
+         * and no latch means the restored watch rows re-enter
+         * the watch context as they always have. A non-watch
+         * first row clears any of it via [onCurrent], so a stale
+         * latch can never convert ordinary listening.
+         */
+        fun restored(latch: WatchLatch): WatchContext = when (latch) {
+            WatchLatch.CONVERTED -> WatchContext(suppressed = true, converted = true)
+            WatchLatch.SUPPRESSED -> WatchContext(suppressed = true)
+            WatchLatch.NONE -> WatchContext()
+        }
+    }
+}
+
+/** The persisted form of [WatchContext]'s latch; see AppSettings.watchLatch. */
+enum class WatchLatch {
+    NONE, SUPPRESSED, CONVERTED;
+
+    companion object {
+        fun fromName(name: String?): WatchLatch =
+            entries.firstOrNull { it.name == name } ?: NONE
     }
 }
 
