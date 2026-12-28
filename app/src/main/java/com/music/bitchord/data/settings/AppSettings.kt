@@ -18,6 +18,7 @@ import com.music.bitchord.data.VideoGuide
 import com.music.bitchord.data.VideoGuideState
 import com.music.bitchord.data.scrobbling.ScrobbleRetry
 import com.music.bitchord.data.canvas.SpotifyToken
+import com.music.bitchord.data.discord.DISCORD_RICH_PRESENCE_AVAILABLE
 import com.music.bitchord.data.innertube.StreamResolver
 import com.music.bitchord.data.proxy.ProxyConfig
 import com.music.bitchord.data.proxy.ProxyProtocol
@@ -1523,12 +1524,18 @@ object AppSettings {
             webdavPassword.value,
         )
         pinnedPlaylists.value = readPinnedPlaylists()
-        dropDiscordLoginFromAndroidIdentity()
-        discordToken.value = authStore.discordToken.orEmpty()
-        discordUsername.value = prefs.getString(KEY_DISCORD_USERNAME, "").orEmpty()
-        discordName.value = prefs.getString(KEY_DISCORD_NAME, "").orEmpty()
-        discordAvatar.value = prefs.getString(KEY_DISCORD_AVATAR, "").orEmpty()
-        discordRpcEnabled.value = prefs.getBoolean(KEY_DISCORD_RPC_ENABLED, true)
+        if (DISCORD_RICH_PRESENCE_AVAILABLE) {
+            dropDiscordLoginFromAndroidIdentity()
+            discordToken.value = authStore.discordToken.orEmpty()
+            discordUsername.value = prefs.getString(KEY_DISCORD_USERNAME, "").orEmpty()
+            discordName.value = prefs.getString(KEY_DISCORD_NAME, "").orEmpty()
+            discordAvatar.value = prefs.getString(KEY_DISCORD_AVATAR, "").orEmpty()
+            discordRpcEnabled.value = prefs.getBoolean(KEY_DISCORD_RPC_ENABLED, true)
+        } else {
+            // The entry is hidden, so a pre-hide login has no disconnect UI.
+            // Forget it rather than keep publishing (or keep the credential).
+            disconnectUnavailableDiscord()
+        }
         discordUseDetails.value = prefs.getBoolean(KEY_DISCORD_USE_DETAILS, false)
         discordShowAudioQuality.value = prefs.getBoolean(KEY_DISCORD_SHOW_AUDIO_QUALITY, true)
         discordAdvancedMode.value = prefs.getBoolean(KEY_DISCORD_ADVANCED_MODE, false)
@@ -2533,8 +2540,9 @@ object AppSettings {
 
     /** Writes through to the encrypted store; pass "" to disconnect. */
     fun setDiscordToken(value: String) {
-        discordToken.value = value
-        authStore.discordToken = value.ifEmpty { null }
+        val stored = if (DISCORD_RICH_PRESENCE_AVAILABLE) value else ""
+        discordToken.value = stored
+        authStore.discordToken = stored.ifEmpty { null }
     }
 
     fun setDiscordAccount(username: String, name: String, avatar: String?) {
@@ -2549,8 +2557,9 @@ object AppSettings {
     }
 
     fun setDiscordRpcEnabled(value: Boolean) {
-        discordRpcEnabled.value = value
-        prefs.edit().putBoolean(KEY_DISCORD_RPC_ENABLED, value).apply()
+        val enabled = DISCORD_RICH_PRESENCE_AVAILABLE && value
+        discordRpcEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_DISCORD_RPC_ENABLED, enabled).apply()
     }
 
     fun setDiscordUseDetails(value: Boolean) {
@@ -2790,6 +2799,35 @@ object AppSettings {
     private fun readPinnedPlaylists(): List<String> {
         val stored = prefs.getString(KEY_PINNED_PLAYLISTS, null) ?: return emptyList()
         return stored.split(",").filter { it.isNotBlank() }
+    }
+
+    /**
+     * Forgets a Discord login while Rich Presence is unavailable. The cached
+     * profile and WebView session go with the token, so nothing remains that
+     * could publish or silently reconnect if the entry returns.
+     */
+    private fun disconnectUnavailableDiscord() {
+        val hadLogin = !authStore.discordToken.isNullOrEmpty() ||
+            prefs.contains(KEY_DISCORD_USERNAME) ||
+            prefs.contains(KEY_DISCORD_NAME) ||
+            prefs.contains(KEY_DISCORD_AVATAR)
+        authStore.discordToken = null
+        discordToken.value = ""
+        discordUsername.value = ""
+        discordName.value = ""
+        discordAvatar.value = ""
+        discordRpcEnabled.value = false
+        prefs.edit()
+            .remove(KEY_DISCORD_USERNAME)
+            .remove(KEY_DISCORD_NAME)
+            .remove(KEY_DISCORD_AVATAR)
+            .putBoolean(KEY_DISCORD_RPC_ENABLED, false)
+            .apply()
+        if (hadLogin) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                runCatching { com.music.bitchord.auth.clearDiscordWebSession() }
+            }
+        }
     }
 
     /**

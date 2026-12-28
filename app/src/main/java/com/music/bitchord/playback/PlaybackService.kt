@@ -136,7 +136,9 @@ import com.music.bitchord.auth.SignedIn
 import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.NerdStats
 import com.music.bitchord.data.TrackLog
+import com.music.bitchord.data.discord.DISCORD_RICH_PRESENCE_AVAILABLE
 import com.music.bitchord.data.discord.DiscordRPC
+import com.music.bitchord.data.discord.discordPresenceToken
 import com.music.bitchord.data.discord.discordAudioQualityLine
 import com.music.bitchord.data.innertube.PlaybackTracker
 import com.music.bitchord.data.stats.ListeningRecorder
@@ -9644,11 +9646,14 @@ class PlaybackService : MediaLibraryService() {
      * the socket every time the user typed a character into a button label.
      */
     private fun observeDiscord() {
+        // Esei hides the Discord entry; never publish from a stored token
+        // the user can no longer see or disconnect.
+        if (!DISCORD_RICH_PRESENCE_AVAILABLE) return
         scope.launch {
             combine(
                 AppSettings.discordToken,
                 AppSettings.discordRpcEnabled,
-            ) { token, enabled -> token.takeIf { enabled && it.isNotBlank() } }
+            ) { token, enabled -> discordPresenceToken(token, enabled) }
                 .distinctUntilChanged()
                 .collectLatest { token ->
                     // Torn down before anything is built, so switching accounts
