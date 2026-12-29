@@ -98,8 +98,8 @@ object VideoGuide {
     // Everything else is greyed/disabled, a hand tap animates on
     // the one live target, and there is no Back or Skip once
     // inside — Skip lives only on the prompt before Show me.
-    // One toggle of the real switch completes it, including a
-    // replay that started already-on (any one toggle counts,
+    // One toggle of the real switch completes it, including one
+    // that started already-on (any one toggle counts,
     // final state is the user's); then the grey lifts and the
     // switch is free immediately.
 
@@ -137,16 +137,8 @@ object VideoGuide {
         walkthrough && !onAppearancePage
 
     /**
-     * The user asked to see the guide again (Settings replay row):
-     * re-arm it as an update offer, so it appears at the next
-     * natural moment whatever state it had reached. The Video tab
-     * switch itself is untouched.
-     */
-    fun replayed(): VideoGuideState = VideoGuideState.PENDING_UPDATE
-
-    /**
      * Whether the walkthrough ends by landing on the Video tab:
-     * only a genuine off-to-on tap during it. A replay that
+     * only a genuine off-to-on tap during it. One that
      * started with the tab already on ([startedEnabled]) must
      * not jump away before the spotlight is seen — it ends with
      * the banner's Done, Skip, or Back instead.
@@ -162,7 +154,7 @@ object VideoGuide {
      * walkthrough. Turning the tab off mid-walkthrough re-arms
      * completion, so turning it back on is a genuine off-to-on
      * tap that ends the walkthrough — without this, an
-     * already-on replay that toggles off and on again is stuck
+     * already-on walkthrough that toggles off and on is stuck
      * in the spotlight until Skip or Back.
      */
     fun startedEnabledAfter(

@@ -26,6 +26,14 @@ import com.music.bitchord.data.model.toSong
  */
 object VideoFeed {
 
+    /** Which source a feed shelf came from, for cache/progressive swaps. */
+    enum class ShelfKind {
+        MOST_SEARCHED, RECENT, SUBSCRIPTIONS, MANIPURI, HINDI, ENGLISH,
+    }
+
+    /** A shelf with its source kind; [assemble] order is kind order. */
+    data class KindedShelf(val kind: ShelfKind, val shelf: HomeShelf)
+
     /**
      * One official channel seeding a default shelf: the name as the
      * channel states it (the sanity check the fetch side reports
@@ -182,6 +190,26 @@ object VideoFeed {
         personalCount(mostSearched, recent) < PERSONAL_FILL_LIMIT
 
     /**
+     * The retained/cached base once local shelves are known: when
+     * personal shelves are thick ([fill] false) the Hindi/English
+     * fill shelves leave the base entirely. The same filtered
+     * base must feed display and the cache snapshot — snapshotting
+     * the unfiltered base would write Hindi/English back to disk
+     * forever, flashing them on every cold start before local
+     * shelves drop them again.
+     */
+    fun fillFilteredBase(
+        base: List<KindedShelf>,
+        fill: Boolean,
+    ): List<KindedShelf> = if (fill) {
+        base
+    } else {
+        base.filter { kinded ->
+            kinded.kind != ShelfKind.HINDI && kinded.kind != ShelfKind.ENGLISH
+        }
+    }
+
+    /**
      * One mixed subscriptions row from each subscribed channel's
      * uploads, newest first per channel (the order the uploads
      * playlist answers in). No date rides on a [Song], so across
@@ -304,7 +332,39 @@ object VideoFeed {
         hindiTitle: String = "",
         englishChannels: List<List<Song>> = emptyList(),
         englishTitle: String = "",
-    ): List<HomeShelf> {
+    ): List<HomeShelf> = assembleKinded(
+        mostSearched, recent, manipuriChannels, mostSearchedTitle,
+        recentTitle, defaultTitle, subscriptions, subscriptionsTitle,
+        manipuriExtras, hindiChannels, hindiTitle, englishChannels,
+        englishTitle,
+    ).map { it.shelf }
+
+    /**
+     * [assemble] with each shelf's source kind kept.
+     *
+     * Display assembly dedupes across shelves by default, so a
+     * personal copy wins. The progressive feed asks for the raw
+     * shelves instead and dedupes only at display merge: public
+     * metadata eligibility for the disk cache must not depend on
+     * transient history shelves, or clearing Recent could lose a
+     * public card that was merely hidden behind the Recent copy.
+     */
+    fun assembleKinded(
+        mostSearched: List<SearchHistoryEntity>,
+        recent: List<Song>,
+        manipuriChannels: List<List<Song>>,
+        mostSearchedTitle: String,
+        recentTitle: String,
+        defaultTitle: String,
+        subscriptions: List<List<Song>> = emptyList(),
+        subscriptionsTitle: String = "",
+        manipuriExtras: List<Song> = emptyList(),
+        hindiChannels: List<List<Song>> = emptyList(),
+        hindiTitle: String = "",
+        englishChannels: List<List<Song>> = emptyList(),
+        englishTitle: String = "",
+        dedupeAcrossShelves: Boolean = true,
+    ): List<KindedShelf> {
         // Fill-only: Hindi/English stand only while the personal
         // shelves are thin. Manipuri stands regardless, first
         // among the defaults and longest.
@@ -318,21 +378,139 @@ object VideoFeed {
                         .mapNotNull { it.toSong() },
                 ),
                 MOST_SEARCHED_LIMIT,
-            ),
-            shelf(recentTitle, confirmedVideos(recent), RECENT_LIMIT),
+            )?.let { KindedShelf(ShelfKind.MOST_SEARCHED, it) },
+            shelf(recentTitle, confirmedVideos(recent), RECENT_LIMIT)
+                ?.let { KindedShelf(ShelfKind.RECENT, it) },
             // The user's own channels, above every default shelf.
             if (subscriptionsTitle.isBlank()) null
-            else shelf(subscriptionsTitle, subscriptionSongs(subscriptions), SUBSCRIPTIONS_LIMIT),
-            shelf(defaultTitle, manipuriSongs(manipuriChannels, manipuriExtras), DEFAULT_LIMIT),
+            else shelf(subscriptionsTitle, subscriptionSongs(subscriptions), SUBSCRIPTIONS_LIMIT)
+                ?.let { KindedShelf(ShelfKind.SUBSCRIPTIONS, it) },
+            shelf(defaultTitle, manipuriSongs(manipuriChannels, manipuriExtras), DEFAULT_LIMIT)
+                ?.let { KindedShelf(ShelfKind.MANIPURI, it) },
             if (!fill || hindiTitle.isBlank()) null
-            else shelf(hindiTitle, channelSeededSongs(hindiChannels), DEFAULT_LIMIT),
+            else shelf(hindiTitle, channelSeededSongs(hindiChannels), DEFAULT_LIMIT)
+                ?.let { KindedShelf(ShelfKind.HINDI, it) },
             if (!fill || englishTitle.isBlank()) null
-            else shelf(englishTitle, channelSeededSongs(englishChannels), DEFAULT_LIMIT),
+            else shelf(englishTitle, channelSeededSongs(englishChannels), DEFAULT_LIMIT)
+                ?.let { KindedShelf(ShelfKind.ENGLISH, it) },
         )
-        // Shorts and non-videos are filtered before this call (see
-        // playableVideos and shelf), personal shelves are already first,
-        // and dedupe happens exactly once, after every source has landed.
-        return shelves.dedupedByVideoId()
+        return if (dedupeAcrossShelves) dedupeKinded(shelves) else shelves
+    }
+
+    /**
+     * Progressive merge: [fresh] shelves replace same-kind shelves
+     * in [base] (the disk-cached feed), kinds not yet landed keep
+     * their cached shelf, and the result stands in canonical kind
+     * order deduped by video id — personal copies win, as in
+     * [assembleKinded]. A fresh source that landed empty produces
+     * no shelf, so its cached shelf stands (quiet refresh: a
+     * failed source never blanks a shelf already on screen).
+     */
+    fun mergeKinded(
+        base: List<KindedShelf>,
+        fresh: List<KindedShelf>,
+    ): List<KindedShelf> = dedupeKinded(mergeKindedUndeduped(base, fresh))
+
+    /**
+     * Same-kind replacement in canonical order, without deduping
+     * across shelves. This is the metadata/presentation form:
+     * display dedupe is applied separately by [mergeKinded], so
+     * a card hidden behind a personal or subscriptions copy is
+     * still present if that copy later clears or leaves.
+     */
+    fun mergeKindedUndeduped(
+        base: List<KindedShelf>,
+        fresh: List<KindedShelf>,
+    ): List<KindedShelf> {
+        val byKind = LinkedHashMap<ShelfKind, HomeShelf>()
+        base.forEach { byKind[it.kind] = it.shelf }
+        fresh.forEach { byKind[it.kind] = it.shelf }
+        return ShelfKind.entries.mapNotNull { kind ->
+            byKind[kind]?.let { KindedShelf(kind, it) }
+        }
+    }
+
+    /**
+     * The public/subscriptions part of the feed presently on
+     * screen that may stand as a refresh base for [identity].
+     * History-derived shelves never carry over — they are
+     * re-derived from current local records, so cleared history
+     * stays cleared — and subscriptions carry only for the exact
+     * identity they were shown to. Public shelves may stand for
+     * anyone. This is what keeps a failed pull-refresh from
+     * blanking good visible cards when the disk cache is absent
+     * or older than the screen.
+     */
+    fun retainedVisible(
+        visible: List<KindedShelf>,
+        visibleIdentity: String?,
+        identity: String?,
+    ): List<KindedShelf> = visible.filter { kinded ->
+        when (kinded.kind) {
+            ShelfKind.MOST_SEARCHED, ShelfKind.RECENT -> false
+            ShelfKind.SUBSCRIPTIONS ->
+                visibleIdentity != null && visibleIdentity == identity
+            ShelfKind.MANIPURI, ShelfKind.HINDI, ShelfKind.ENGLISH -> true
+        }
+    }
+
+    /**
+     * Base shelves for a fetch: disk cache underneath, retained
+     * visible shelves winning same-kind replacement. A refresh
+     * therefore never regresses to older disk state, and a feed
+     * already on screen survives an absent/evicted cache file.
+     */
+    fun presentationBase(
+        cached: List<KindedShelf>,
+        visible: List<KindedShelf>,
+        visibleIdentity: String?,
+        identity: String?,
+    ): List<KindedShelf> = mergeKindedUndeduped(
+        cached.filter {
+            it.kind != ShelfKind.MOST_SEARCHED && it.kind != ShelfKind.RECENT
+        },
+        retainedVisible(visible, visibleIdentity, identity),
+    )
+
+    /**
+     * The snapshot eligible for the disk cache: cacheable kinds
+     * only, same-kind fresh replacement, and no dedupe against
+     * history-derived (or any other) shelves. Display dedupe
+     * must never decide which public metadata survives.
+     */
+    fun cacheSnapshot(
+        base: List<KindedShelf>,
+        fresh: List<KindedShelf>,
+        removeSubscriptions: Boolean = false,
+    ): List<KindedShelf> = mergeKindedUndeduped(base, fresh).filter { kinded ->
+        kinded.kind != ShelfKind.MOST_SEARCHED &&
+            kinded.kind != ShelfKind.RECENT &&
+            !(removeSubscriptions && kinded.kind == ShelfKind.SUBSCRIPTIONS)
+    }
+
+    /**
+     * Whether a partially-landed Manipuri shelf is worth showing
+     * on a first launch (no cached shelf to keep): a few channels
+     * in and enough cards to read as a shelf, or complete. Before
+     * that the spinner is honester than a one-channel shelf that
+     * reorders under the reader's thumb.
+     */
+    fun shouldPublishPartial(landedChannels: Int, totalChannels: Int, cards: Int): Boolean =
+        cards > 0 && (landedChannels >= totalChannels ||
+            (landedChannels >= PARTIAL_MIN_CHANNELS && cards >= PARTIAL_MIN_CARDS))
+
+    private const val PARTIAL_MIN_CHANNELS = 3
+    private const val PARTIAL_MIN_CARDS = 6
+
+    private fun dedupeKinded(shelves: List<KindedShelf>): List<KindedShelf> {
+        val seen = HashSet<String>()
+        return shelves.mapNotNull { kinded ->
+            val items = kinded.shelf.items.filter {
+                it.videoId?.let(seen::add) == true
+            }
+            if (items.isEmpty()) null
+            else kinded.copy(shelf = kinded.shelf.copy(items = items))
+        }
     }
 
     /**

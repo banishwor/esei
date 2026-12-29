@@ -54,6 +54,43 @@ main `e26e2b28`).
    default stays longest and always comes before Hindi/English.
    Titles carry no "New": channel shelves are rank order, not a
    proven newest-first across channels.
+   Loading is progressive + cached (Bani, 29 Dec 2026): cached
+   public/subscriptions shelves stand instantly from a disk cache
+   (`VideoFeedCache`, cacheDir, atomic write, strict validation).
+   History-derived shelves (most searched / listen again) are
+   never persisted and are discarded from older cache files;
+   they derive only from current local records on every launch,
+   so cleared/removed history cannot resurface on the first
+   frame, after a failed refresh, or across restarts. Manipuri
+   is fetched first (before the other 45 channels compete for
+   the uploads gate; with no cached Manipuri shelf it publishes
+   progressively as channels land), and
+   subscriptions/Hindi/English/extras swap their cached shelf
+   only once complete — a failed source keeps its shelf, so
+   quiet refresh never blanks the screen. Pull-refresh retains
+   the visible public/same-identity subscriptions shelves as
+   its base (visible wins over older disk state; history
+   shelves are re-derived locally, never retained), so a
+   failed refresh with good cards on screen finishes with
+   those cards standing even if the cache file is absent.
+   Display dedupe is separate from cache metadata: shelves
+   are persisted without deduping across kinds, so a public
+   card hidden behind a Recent/subscriptions copy remains in
+   its own shelf when that copy clears or leaves. The cache
+   snapshot is taken from the fill-filtered base, so once
+   personal shelves are thick the dropped Hindi/English fill
+   shelves leave the cache too instead of flashing on every
+   cold start. The
+   subscriptions shelf is
+   identity-guarded in the cache: only a SHA-256 hash of the
+   caching identity is stored, and the shelf stands only for that
+   exact identity — never a previous listener's after a switch or
+   sign-out. A successful authoritative-empty subscriptions
+   answer always rewrites or clears the cache file, even when
+   the replacement feed is empty or personal-only, so the old
+   snapshot cannot return. Only a feed with nothing at all (no
+   retained/cached shelves, no local, every network source
+   empty) is the connection error.
 6. **Default shelves are channel-seeded, official channels only**
    (Bani, 25–26 Dec 2026; search-seeded defaults rejected — unofficial
    and spam uploads). Each shelf merges its channels' uploads
@@ -191,19 +228,19 @@ main `e26e2b28`).
    trapping the user). No Back or
    Skip once inside; Skip lives only on the prompt before
    "Show me" (= off, never nag again). One toggle of the real
-   switch completes it — including a replay started already-on,
+   switch completes it — including one started already-on,
    any one toggle counts and the final state is the user's —
    then the grey lifts and the switch is free immediately
    (on lands on the Video tab). A restart mid-walkthrough
    re-enters the current step's page; it neither skips nor
    strands. Enabling (or enabling-then-disabling) manually
-   before the guide cancels it permanently. On demand,
-   Settings (Appearance) has a "Replay Video guide" row under
-   the Video tab switch: it re-arms the guide
-   (`VideoGuide.replayed()` -> PENDING_UPDATE, persisted by
-   `AppSettings.replayVideoGuide()`) and returns Home, where
-   the prompt is offered at the next natural moment; the
-   switch itself is untouched. State machine lives in
+   before the guide cancels it permanently. There is no replay
+   row (the test-only "Replay Video guide" Settings row was
+   removed 29 Dec 2026): the automatic offer is the only path —
+   update users on first open, new users after some listening,
+   signed-in (profile → account sheet → Settings) and signed-out
+   (profile → Settings) walkthrough paths both unit-tested.
+   State machine lives in
    `VideoGuide` (`VideoGuideStep`, unit-tested both account
    paths) + `AppSettings.videoGuideState`; prompt/step wiring
    in `MainActivity`, focus overlay in
@@ -226,6 +263,10 @@ Core:
   assembly rules (order, caps, seeds, dedupe). Pure and unit-tested.
 - `app/src/main/java/com/music/bitchord/data/VideoGuide.kt` —
   one-time guide state and thresholds (rule 9). Pure, unit-tested.
+- `app/src/main/java/com/music/bitchord/data/VideoFeedCache.kt` —
+  disk cache of public/subscriptions shelves, history-privacy
+  and subscriptions identity guards (rule 5); hooks in
+  `MainViewModel.fetchVideo`.
 - `app/src/main/java/com/music/bitchord/data/VideoChannelList.kt` —
   remote `channels.json` list + bundled fallback + daily cache
   (rule 6); one hook in `MainViewModel.fetchVideo`. The repo-root
@@ -246,6 +287,7 @@ Core:
 Tests:
 - `app/src/test/java/com/music/bitchord/VideoGuideTest.kt`
 - `app/src/test/java/com/music/bitchord/VideoFeedTest.kt`
+- `app/src/test/java/com/music/bitchord/VideoFeedCacheTest.kt`
 - `app/src/test/java/com/music/bitchord/VideoYouTubeSearchTest.kt`
 - `app/src/test/java/com/music/bitchord/VideoChannelListTest.kt`
 - `app/src/test/java/com/music/bitchord/VideoShelfDedupeTest.kt`
@@ -268,7 +310,7 @@ Related but **not** Video-tab-owned (keep if removing Video tab):
 Removing the tab cleanly means reverting the Video-related parts of:
 - `MainActivity.kt` — bottom-bar tab list (Video replaces Radio),
   watch/PiP presentation routing, mini-player behaviour, guide
-  prompt/walkthrough wiring (rule 9, incl. replay landing).
+  prompt/walkthrough wiring (rule 9).
 - `ui/MainViewModel.kt` — feed loading, shelf state, search-count
   recording, watch queue, the one `searchVideos` hook into
   `VideoYouTubeSearch` (rule 8), and the one `fetchVideo` hook
@@ -284,11 +326,11 @@ Removing the tab cleanly means reverting the Video-related parts of:
 - `playback/MusicOnlyPlayback.kt` — presentation override latch.
 - `download/AutoSave.kt` — origin gate (Video-tab plays excluded).
 - `data/settings/AppSettings.kt` — Video tab on/off setting (off
-  by default) + guide state (`replayVideoGuide()` re-arms it).
+  by default) + one-time guide state.
 - `data/settings/SearchHistory.kt` — search-term count tracking
   (forward-only; counts start from the build that added them).
 - `ui/screens/SettingsSheet.kt` — Video tab toggle row, guide
-  spotlight/banner, "Replay Video guide" row.
+  spotlight/banner.
 - `ui/components/SongActionsMenu.kt` — "Watch video / Audio only" and
   "Listen only" rows.
 - `sharedUi/.../ui/screens/ExploreScreen.kt` — Radio card at top

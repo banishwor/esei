@@ -679,9 +679,9 @@ private fun BitChordApp(
     val videoGuideState by AppSettings.videoGuideState.collectAsStateWithLifecycle()
     var showVideoGuidePrompt by rememberSaveable { mutableStateOf(false) }
     var videoGuideWalkthrough by rememberSaveable { mutableStateOf(false) }
-    // Replay can start with the tab already on: only an off-to-on
-    // tap during the walkthrough lands on the tab, or the replay
-    // would jump away before the spotlight is ever seen.
+    // The walkthrough can start with the tab already on: only an
+    // off-to-on tap during it lands on the tab, or it would jump
+    // away before the spotlight is ever seen.
     var videoGuideWalkthroughStartedEnabled by rememberSaveable { mutableStateOf(false) }
     // Focus walkthrough step (Bani final design): Home profile ->
     // account Settings / Settings -> Appearance -> Video switch.
@@ -3765,11 +3765,6 @@ private fun BitChordApp(
                                     guideFocusAppearance = videoGuideWalkthrough &&
                                         videoGuideStep == VideoGuideStep.SETTINGS_APPEARANCE,
                                     onGuideTargetBounds = { videoGuideSettingsBounds = it },
-                                    onReplayVideoGuide = {
-                                        AppSettings.replayVideoGuide()
-                                        navigator.clear()
-                                        selectedTab = TAB_HOME
-                                    },
                                 )
                             } else if (page != null) {
                                 // Local Music, Downloads and the other device folders are
