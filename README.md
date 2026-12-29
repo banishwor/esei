@@ -9,9 +9,7 @@
 
 ### Esei — Manipuri for "song". Music and video, made simple.
 
-**Esei** is a free Android music player. It puts Manipuri music first, then Hindi and English. You can listen, watch, download for offline, and make your own playlists — no account needed.
-
-**Esei** is a fork of [BitChord](https://github.com/kushagrasinghx/BitChord) by [kushagrasinghx](https://github.com/kushagrasinghx), rebranded and maintained by **Banishwor Athokpam**. All credit for the original app goes to its author and contributors; Esei is distributed under the same GPL-3.0 license.
+**Esei** is a free Android music player and a fork of [BitChord](https://github.com/kushagrasinghx/BitChord) by [kushagrasinghx](https://github.com/kushagrasinghx), rebranded and maintained by **Banishwor Athokpam**. It puts Manipuri music first, then Hindi and English. You can listen, watch, download for offline, and make your own playlists — no account needed. All credit for the original app goes to its author and contributors; Esei is distributed under the same GPL-3.0 license.
 
 <br/>
 
@@ -62,7 +60,7 @@ Esei is a fork of BitChord (see [License](#license) below). On top of it, Esei a
 
 ### Video tab (off by default)
 
-- Video is **off when you first install Esei**, and stays off until you turn it on. A short guide shows you where the switch is; you can skip it and nothing changes.
+- Video is **off when you first install Esei**, and stays off until you turn it on. A short guide offers to show you where the switch is; you can skip the offer and nothing changes.
 - When it is on, the bottom bar is **Home · Explore · Video · Library · Search**.
 - The Video feed shows Manipuri videos first, from those official channels, then Hindi, then English.
 - **Search in Video searches plain YouTube videos**, not only music, and shows longer videos only — very short clips and live-style results are left out. Search everywhere else searches YouTube Music.
