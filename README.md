@@ -7,9 +7,9 @@
 
 # Esei
 
-### Aesthetic YouTube Music Client
+### Esei — Manipuri for "song". Music and video, made simple.
 
-**Esei** is a fork of [BitChord](https://github.com/kushagrasinghx/BitChord) by [kushagrasinghx](https://github.com/kushagrasinghx), rebranded and maintained by **Banishwor Athokpam**. All credit for the original app goes to its author and contributors; Esei is distributed under the same GPL-3.0 license.
+**Esei** is a free Android music player. It puts Manipuri music first, then Hindi and English. You can listen, watch, download for offline, and make your own playlists — no account needed.
 
 <br/>
 
@@ -22,7 +22,6 @@
 [**Download**](#download) · [**Screenshots**](#screenshots) · [**Features**](#features) · [**Contributing**](#contributing) · [**Disclaimer**](#disclaimer)
 
 <br/>
-
 
 </div>
 
@@ -37,55 +36,59 @@
 
 <img src="Banner.png" alt="Esei — Home, word-synced lyrics and encrypted Downloads" width="100%" />
 
+</div>
+
 <h1><a id="features"></a>Features</h1>
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
+### Manipuri first
 
-#### Playback
+- **Home shelves in your language order** — Manipuri channels first, then Hindi, then English. The shelves come from a built-in list of official channels, so what you see is the real channel, not a copy.
+- **Radio** is one tap away from the Explore page.
+- **Playlists without an account** — make, edit and keep your own playlists on your phone. Signing in is optional, only if you want your YouTube Music library and personal picks.
+
+### Video tab (off by default)
+
+- Video is **off when you first install Esei**, and stays off until you turn it on. A short guide shows you where the switch is; you can skip it and nothing changes.
+- When it is on, the bottom bar is **Home · Explore · Video · Library · Search**.
+- The Video feed shows Manipuri videos first, from the same official channels.
+- **Search in Video searches all of plain YouTube**, not only music. Search everywhere else searches YouTube Music.
+- On the watch page you can switch to **Listen only** — the video stops and only the sound keeps playing — or use **picture-in-picture (PiP)** to keep watching in a small window while you use other apps.
+- Watching a video never downloads it by itself. If you want to keep a song, download it yourself; downloads are audio only.
+
+### Downloads that look after themselves
+
+- **Encrypted downloads** — saved songs are locked inside Esei. Other apps cannot open them, and there are no plain music files left on your phone.
+- **Auto-save at half a song** — if you really listen to half of a song, Esei saves it for offline by itself. Just skipping past, or caching the next song (below), does not count as listening.
+- **A storage cap you choose** — pick 1, 2, 3, 4 or 5 GB in Settings. When the cap fills, your least-listened saves are removed first. Liked songs, saves under 7 days old, and the song playing now are always kept.
+- **Next-song caching** — while a song plays, Esei quietly loads the next song in your queue, so it starts at once with no waiting, even on mobile data. Only one song ahead is loaded.
+- **Offline launch** — open Esei with no connection and it goes straight to your downloaded songs.
+- Downloads work on Wi-Fi and mobile data, and you can cancel a download while it is running.
+
+### Listening
+
 - **Search, browse and play** anything available on YouTube Music.
 - **Hi-Res lossless audio** — FLAC/ALAC from a configured module source, with YouTube Music as fallback.
 - **Gapless playback with true crossfade**, adjustable 0–12s.
 - **Automix [Beta]** — DJ-style transitions with beat-matching and tempo-stretching.
-- **Encrypted offline downloads** — saved tracks are encrypted and play only inside Esei (no plain files other apps can open). Download with the usual button, or let a song save itself: after you've really listened to half of it, it is saved automatically, with the progress shown inside Downloads. Downloads work on Wi-Fi and mobile data.
-- **A storage cap you choose** — pick 1, 2, 3, 4 or 5 GB for downloads in Settings. When the cap fills, your least-listened saves are removed first; Liked songs, saves under 7 days old, and the track currently playing are always protected.
-- **Offline launch** — open Esei with no connection and it goes straight to your downloaded songs.
-- **Local music library** integration.
-- **Background playback** via a proper foreground media session.
-- **Apple-like lyrics animation** — credit to [binimum](https://github.com/binimum/am-lyrics).
+- **Listen Together** — listen in sync with friends.
+- **Background playback**, **local music library**, and **per-network audio quality** — separate quality ceilings for Wi-Fi and mobile data.
+- **Playback speed** (0.5×–2.0×), **skip silence**, **sleep timer**, and **system equalizer** support.
+- **Bit-perfect USB exclusive output** for a USB DAC, and **stats for nerds** — codec, bit depth and sample rate on the now-playing screen.
 
-#### Connectivity & Accounts
-- **Sign in with your Google account** for personalized content.
-- **Spotify integration** — connect your account to play your playlists and Liked Songs.
-- **Discord Rich Presence** — in-app login, live track/artist/album and progress.
+### Lyrics and look
+
+- **Word-synced lyrics** — each word lights up as it is sung, from several lyrics sources.
+- **Animated album canvas** and **dynamic theming** — the app colours follow the album art.
+- **Frosted-glass UI** with Material 3 theming.
+
+### Accounts and extras (all optional)
+
+- **Sign in with your Google account** for your library and personal picks.
+- **Spotify integration** — play your Spotify playlists and Liked Songs.
 - **Scrobbling** to Last.fm and ListenBrainz.
-- **Pluggable sources** — add, edit, test and health-check module sources.
-- **Proxy support** — HTTP and SOCKS5 proxies with optional authentication, plus per-source overrides. [Details](docs/PROXY.md).
-
-    </td>
-    <td width="50%" valign="top">
-
-#### Experience
-- **Animated album canvas** — motion artwork on the now-playing screen.
-- **Word-synced lyrics** — word/syllable-level highlighting from multiple sources.
-- **Lyrics providers** — credit to [lrc.red](https://lrc.red), [BiniLyrics](https://github.com/binimum), [BetterLyrics](https://github.com/better-lyrics/better-lyrics), [LyricsPlus](https://github.com/ibratabian17/YouLyPlus), [SimpMusic](https://github.com/maxrave-dev/SimpMusic), [Unison](https://unison.boidu.dev), [Megalobiz](https://www.megalobiz.com), [KuGou](https://www.kugou.com), [LRCLIB](https://lrclib.net) and [Genius](https://genius.com).
-- **Dynamic, artwork-driven theming** — Material palette extracted from album art.
-- **Frosted-glass UI** — Telegram-style translucent bars via Haze, Material 3 theming.
-
-#### Controls & Tweaks
-- **Per-network audio quality** — separate quality ceilings for Wi-Fi and mobile data.
-- **Playback speed control** (0.5×–2.0×) and **skip silence**.
-- **Sleep timer** — fixed presets or "stop after this track".
-- **System equalizer** integration.
-- **Bit-perfect USB exclusive output** — sends lossless tracks to a USB DAC unchanged, at each track's own rate and bit depth. Thanks to [Mornye](https://github.com/mornyeapp/Mornye) for the reference.
-- **Stats for nerds** — codec, bit depth, sample rate, and more on the now-playing screen.
-
-    </td>
-  </tr>
-</table>
-
-</div>
+- **Pluggable sources** and **proxy support** (HTTP and SOCKS5). [Proxy details](docs/PROXY.md).
+- **Encrypted backup** of your Esei data.
+- **Update checker** — Esei checks this repo's releases and tells you when a new version is ready.
 
 ---
 
@@ -95,9 +98,7 @@
 
 <a href="https://github.com/banishwor/esei/releases" target="_blank" rel="noopener noreferrer"><img src="https://cdn.jsdelivr.net/gh/JMcrafter26/badges@main/src/assets/supported/android/cozy.svg" alt="Download for Android" height="55"/></a>
 
-Grab the latest signed APK from the [Releases](https://github.com/banishwor/esei/releases) page — or go straight to the [latest release](https://github.com/banishwor/esei/releases/latest). The app checks this repo's releases for updates. Sideloading requires enabling "Install unknown apps" for whichever app you download it with.
-
-
+Grab the latest signed APK from the [Releases](https://github.com/banishwor/esei/releases) page — or go straight to the [latest release](https://github.com/banishwor/esei/releases/latest). Sideloading requires enabling "Install unknown apps" for whichever app you download it with.
 
 </div>
 
@@ -123,25 +124,13 @@ We welcome contributions to Esei! Please review our [Contributing Guide](CONTRIB
 
 <div align="center">
 
-<h1>Built on BitChord</h1>
-
-Esei is a fork of [BitChord](https://github.com/kushagrasinghx/BitChord) by [kushagrasinghx](https://github.com/kushagrasinghx). The core app — music playback and streaming, lyrics, and radio — is his work and his contributors'.
-
-**What Esei adds:** encrypted app-only downloads, auto-save once you've listened to half a song, a storage cap you choose (1–5 GB), offline launch straight to your downloads, and the Esei identity.
-
-</div>
-
----
-
-<div align="center">
-
 <h1><a id="disclaimer"></a>Disclaimer & Legal Notice</h1>
 
-Esei is an independent, community-driven third-party audio player and client. It is **not** associated with Google LLC, YouTube Music, Deezer, Telegram, or any of their parent companies.
+Esei is an independent, community-driven third-party player and client. It is **not** associated with Google LLC, YouTube, YouTube Music, Deezer, Telegram, or any of their parent companies.
 
-* **No Media Hosting:** Esei does not host, upload, or store copyrighted music files. It operates strictly as an interface to scan local device storage or stream media directly from public, public-facing, or user-authenticated APIs.
+* **No Media Hosting:** Esei does not host, upload, or store copyrighted music or video files. It operates strictly as an interface to scan local device storage or stream media directly from public, public-facing, or user-authenticated APIs.
 * **Fair Use & API Usage:** This software is created solely for personal research, educational, and fair-use purposes. The user is entirely responsible for ensuring their usage aligns with their local copyright laws and YouTube Terms of Service.
-* **No Ad-Blocking Guarantee:** While Esei focuses on providing a clean listening environment, it does not guarantee permanent bypasses or modifications to commercial third-party platform conditions.
+* **No Ad-Blocking Guarantee:** While Esei focuses on providing a clean listening and watching experience, it does not guarantee permanent bypasses or modifications to commercial third-party platform conditions.
 * **Copyleft:** Esei is free software under the GPLv3. The license does not let anyone forbid others from selling or redistributing copies, but any distribution must come with the Corresponding Source under the same license.
 
 </div>
@@ -153,5 +142,7 @@ Esei is an independent, community-driven third-party audio player and client. It
 <h1><a id="license"></a>License</h1>
 
 This project is licensed under the **GNU General Public License v3.0 (GPLv3)**. See the [LICENSE](LICENSE) file for details.
+
+Esei is built on [BitChord](https://github.com/kushagrasinghx/BitChord) by [kushagrasinghx](https://github.com/kushagrasinghx) and its contributors — thank you. Lyrics animation credit to [binimum](https://github.com/binimum/am-lyrics); lyrics providers include [lrc.red](https://lrc.red), [BiniLyrics](https://github.com/binimum), [BetterLyrics](https://github.com/better-lyrics/better-lyrics), [LyricsPlus](https://github.com/ibratabian17/YouLyPlus), [SimpMusic](https://github.com/maxrave-dev/SimpMusic), [Unison](https://unison.boidu.dev), [Megalobiz](https://www.megalobiz.com), [KuGou](https://www.kugou.com), [LRCLIB](https://lrclib.net) and [Genius](https://genius.com); USB output reference thanks to [Mornye](https://github.com/mornyeapp/Mornye).
 
 </div>
