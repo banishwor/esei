@@ -7,11 +7,15 @@ import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.ShelfLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 /**
- * Disk-cached last feed (Bani, 29 Dec 2026): instant first press,
+ * Disk-cached public/subscriptions shelves (Bani, 29 Dec 2026):
+ * instant first press,
  * quiet refresh behind, and the subscriptions shelf never shows
  * to a different listener than the one it was cached under.
  */
@@ -41,6 +45,7 @@ class VideoFeedCacheTest {
 
     private fun feed() = listOf(
         shelf(VideoFeed.ShelfKind.MOST_SEARCHED, "personal1"),
+        shelf(VideoFeed.ShelfKind.RECENT, "recent1"),
         shelf(VideoFeed.ShelfKind.SUBSCRIPTIONS, "sub1", "sub2"),
         shelf(VideoFeed.ShelfKind.MANIPURI, "mani1"),
         shelf(VideoFeed.ShelfKind.HINDI, "hindi1"),
@@ -52,14 +57,13 @@ class VideoFeedCacheTest {
         val decoded = VideoFeedCache.decode(text, "listener-a")
         assertEquals(
             listOf(
-                VideoFeed.ShelfKind.MOST_SEARCHED,
                 VideoFeed.ShelfKind.SUBSCRIPTIONS,
                 VideoFeed.ShelfKind.MANIPURI,
                 VideoFeed.ShelfKind.HINDI,
             ),
             decoded.map { it.kind },
         )
-        val card = decoded[1].shelf.items.first()
+        val card = decoded[0].shelf.items.first()
         assertEquals("sub1", card.videoId)
         assertEquals("Song sub1", card.title)
         assertEquals("Channel sub1", card.subtitle)
@@ -68,7 +72,7 @@ class VideoFeedCacheTest {
         assertEquals("2 days ago", card.publishedText)
         assertTrue(card.isVideo)
         // Titles are re-titled by kind in the current language.
-        assertEquals("", decoded[1].shelf.title)
+        assertEquals("", decoded[0].shelf.title)
         // The raw identity never lands in the file.
         assertFalse(text.contains("listener-a"))
     }
@@ -82,12 +86,11 @@ class VideoFeedCacheTest {
                 .any { it.kind == VideoFeed.ShelfKind.SUBSCRIPTIONS },
         )
         // Switched account and signed out: subscriptions gone,
-        // device-local and public shelves still stand instantly.
+        // public shelves still stand instantly.
         for (identity in listOf("listener-b", null)) {
             val decoded = VideoFeedCache.decode(text, identity)
             assertEquals(
                 listOf(
-                    VideoFeed.ShelfKind.MOST_SEARCHED,
                     VideoFeed.ShelfKind.MANIPURI,
                     VideoFeed.ShelfKind.HINDI,
                 ),
@@ -107,6 +110,157 @@ class VideoFeedCacheTest {
                 VideoFeedCache.decode(text, identity)
                     .any { it.kind == VideoFeed.ShelfKind.SUBSCRIPTIONS },
             )
+        }
+    }
+
+    @Test
+    fun historyDerivedShelvesAreNeverPersisted() {
+        val text = VideoFeedCache.encode("listener-a", feed(), nowMs = 1_000L)!!
+        // Neither ids nor titles from search/listening history
+        // may land in the cache file.
+        for (secret in listOf(
+            "MOST_SEARCHED", "RECENT", "personal1", "recent1",
+            "Song personal1", "Song recent1",
+        )) {
+            assertFalse(text.contains(secret))
+        }
+        // A personal-only feed has nothing cacheable to replace
+        // an older snapshot with.
+        assertNull(
+            VideoFeedCache.encode(
+                "listener-a",
+                listOf(
+                    shelf(VideoFeed.ShelfKind.MOST_SEARCHED, "personal1"),
+                    shelf(VideoFeed.ShelfKind.RECENT, "recent1"),
+                ),
+                nowMs = 1_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun legacyPersonalShelvesNeverResurfaceAfterClearAndFailedRefresh() {
+        // Fictional rows in an older build's cache file. The
+        // public shelf deliberately reuses the deleted search
+        // row's id: discarding personal shelves before dedupe
+        // must not suppress the public card.
+        val legacy = """
+            {
+              "version": 1,
+              "savedAtMs": 1000,
+              "identityHash": "${VideoFeedCache.identityHash("listener-a")}",
+              "shelves": [
+                {
+                  "kind": "MOST_SEARCHED",
+                  "items": [{
+                    "videoId": "deleted-search-id",
+                    "title": "Deleted Search Title",
+                    "subtitle": "Fictional Channel"
+                  }]
+                },
+                {
+                  "kind": "RECENT",
+                  "items": [{
+                    "videoId": "deleted-recent-id",
+                    "title": "Deleted Recent Title",
+                    "subtitle": "Fictional Channel"
+                  }]
+                },
+                {
+                  "kind": "MANIPURI",
+                  "items": [{
+                    "videoId": "deleted-search-id",
+                    "title": "Public Manipuri Title",
+                    "subtitle": "Fictional Channel"
+                  }]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        // Two cold launches. Current local history is cleared
+        // (no fresh personal shelves) and the network refresh
+        // fails (no fresh network shelves), so each first frame
+        // is exactly the decoded cache merged with nothing.
+        repeat(2) {
+            val firstFrame = VideoFeed.mergeKinded(
+                VideoFeedCache.decode(legacy, "listener-a"),
+                emptyList(),
+            )
+            assertEquals(
+                listOf(VideoFeed.ShelfKind.MANIPURI),
+                firstFrame.map { it.kind },
+            )
+            val titles = firstFrame.flatMap { it.shelf.items }
+                .map { it.title }
+            assertEquals(listOf("Public Manipuri Title"), titles)
+            assertFalse(titles.contains("Deleted Search Title"))
+            assertFalse(titles.contains("Deleted Recent Title"))
+        }
+    }
+
+    @Test
+    fun authoritativeEmptySubscriptionsReplacementInvalidatesOldSnapshot() {
+        val dir = Files.createTempDirectory("video-feed-cache-test").toFile()
+        try {
+            val file = File(dir, "video_feed_cache.json")
+            fun seedOldSubscriptions() {
+                VideoFeedCache.saveToFile(
+                    file,
+                    "listener-a",
+                    listOf(
+                        shelf(VideoFeed.ShelfKind.SUBSCRIPTIONS, "oldsub"),
+                        shelf(VideoFeed.ShelfKind.MANIPURI, "mani1"),
+                    ),
+                    nowMs = 1_000L,
+                )
+                assertTrue(
+                    VideoFeedCache.loadFromFile(file, "listener-a")
+                        .any { it.kind == VideoFeed.ShelfKind.SUBSCRIPTIONS },
+                )
+            }
+
+            // Replacement feed keeps public shelves, drops subs.
+            seedOldSubscriptions()
+            VideoFeedCache.saveToFile(
+                file,
+                "listener-a",
+                listOf(shelf(VideoFeed.ShelfKind.MANIPURI, "mani1")),
+                nowMs = 2_000L,
+            )
+            repeat(2) {
+                assertEquals(
+                    listOf(VideoFeed.ShelfKind.MANIPURI),
+                    VideoFeedCache.loadFromFile(file, "listener-a")
+                        .map { it.kind },
+                )
+            }
+
+            // Empty replacement deletes the old file outright.
+            seedOldSubscriptions()
+            VideoFeedCache.saveToFile(
+                file, "listener-a", emptyList(), nowMs = 3_000L,
+            )
+            assertFalse(file.exists())
+            repeat(2) {
+                assertTrue(
+                    VideoFeedCache.loadFromFile(file, "listener-a").isEmpty(),
+                )
+            }
+
+            // Personal-only replacement likewise cannot leave the
+            // old subscriptions snapshot behind.
+            seedOldSubscriptions()
+            VideoFeedCache.saveToFile(
+                file,
+                "listener-a",
+                listOf(shelf(VideoFeed.ShelfKind.RECENT, "recent1")),
+                nowMs = 4_000L,
+            )
+            assertFalse(file.exists())
+            assertTrue(VideoFeedCache.loadFromFile(file, "listener-a").isEmpty())
+        } finally {
+            dir.deleteRecursively()
         }
     }
 

@@ -54,22 +54,30 @@ main `e26e2b28`).
    default stays longest and always comes before Hindi/English.
    Titles carry no "New": channel shelves are rank order, not a
    proven newest-first across channels.
-   Loading is progressive + cached (Bani, 29 Dec 2026): the last
-   assembled feed stands instantly from a disk cache
-   (`VideoFeedCache`, cacheDir, atomic write, strict validation),
-   local shelves (most searched / listen again) replace the
-   cached personal shelves, Manipuri is fetched first (before the
-   other 45 channels compete for the uploads gate; with no cached
-   Manipuri shelf it publishes progressively as channels land),
-   and subscriptions/Hindi/English/extras swap their cached shelf
-   only once complete — a source landing empty keeps its cached
-   shelf, so quiet refresh never blanks the screen. Pull-refresh
-   never regresses to the cache. The subscriptions shelf is
+   Loading is progressive + cached (Bani, 29 Dec 2026): cached
+   public/subscriptions shelves stand instantly from a disk cache
+   (`VideoFeedCache`, cacheDir, atomic write, strict validation).
+   History-derived shelves (most searched / listen again) are
+   never persisted and are discarded from older cache files;
+   they derive only from current local records on every launch,
+   so cleared/removed history cannot resurface on the first
+   frame, after a failed refresh, or across restarts. Manipuri
+   is fetched first (before the other 45 channels compete for
+   the uploads gate; with no cached Manipuri shelf it publishes
+   progressively as channels land), and
+   subscriptions/Hindi/English/extras swap their cached shelf
+   only once complete — a failed source keeps its cached shelf,
+   so quiet refresh never blanks the screen. Pull-refresh never
+   regresses to the cache. The subscriptions shelf is
    identity-guarded in the cache: only a SHA-256 hash of the
    caching identity is stored, and the shelf stands only for that
    exact identity — never a previous listener's after a switch or
-   sign-out. Only a feed with nothing at all (no cache, no local,
-   every network source empty) is the connection error.
+   sign-out. A successful authoritative-empty subscriptions
+   answer always rewrites or clears the cache file, even when
+   the replacement feed is empty or personal-only, so the old
+   snapshot cannot return. Only a feed with nothing at all (no
+   cache, no local, every network source empty) is the
+   connection error.
 6. **Default shelves are channel-seeded, official channels only**
    (Bani, 25–26 Dec 2026; search-seeded defaults rejected — unofficial
    and spam uploads). Each shelf merges its channels' uploads
@@ -243,8 +251,9 @@ Core:
 - `app/src/main/java/com/music/bitchord/data/VideoGuide.kt` —
   one-time guide state and thresholds (rule 9). Pure, unit-tested.
 - `app/src/main/java/com/music/bitchord/data/VideoFeedCache.kt` —
-  disk cache of the last assembled feed + subscriptions identity
-  guard (rule 5); hooks in `MainViewModel.fetchVideo`.
+  disk cache of public/subscriptions shelves, history-privacy
+  and subscriptions identity guards (rule 5); hooks in
+  `MainViewModel.fetchVideo`.
 - `app/src/main/java/com/music/bitchord/data/VideoChannelList.kt` —
   remote `channels.json` list + bundled fallback + daily cache
   (rule 6); one hook in `MainViewModel.fetchVideo`. The repo-root

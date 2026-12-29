@@ -10,20 +10,27 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
- * Disk cache of the last assembled Video feed (Bani, 29 Dec 2026):
+ * Disk cache for Video feed shelves (Bani, 29 Dec 2026):
  * first press used to wait for all 65 channel uploads plus extras
- * and subscriptions and show nothing for 3-4s. Now the last feed
- * stands instantly from disk and refreshes quietly behind it,
- * shelves swapping in as each fresh one lands.
+ * and subscriptions and show nothing for 3-4s. Now cached public
+ * and subscriptions shelves stand instantly from disk and refresh
+ * quietly behind it, shelves swapping in as each fresh one lands.
+ *
+ * Privacy guard: most-searched and listen-again shelves are
+ * derived from search/listening history, so they are never
+ * persisted here and are discarded when an older cache file is
+ * read. The caller derives them only from the current local
+ * records on every launch; clearing or removing history can
+ * therefore never be undone by this cache, including on the
+ * first frame or after a failed refresh.
  *
  * Identity guard: the subscriptions shelf belongs to whoever was
  * signed in when the feed was cached. The cache stores only a
  * SHA-256 hash of that identity (never the identity itself), and
- * [visibleFor] drops the subscriptions shelf unless the identity
+ * [decode] drops the subscriptions shelf unless the identity
  * asking now hashes to the same value — a previous listener's
  * subscriptions can never show after a switch or sign-out. The
- * other shelves are device-local (most searched / listen again)
- * or public defaults, so they stand for anyone.
+ * public default shelves stand for anyone.
  *
  * The file lives in cacheDir: it is a cache, excluded from backup,
  * and losing it only costs one slow first press. Writes are
@@ -63,8 +70,13 @@ object VideoFeedCache {
     private val lock = Any()
 
     /** The cached feed visible to [identity], or empty when none stands. */
-    fun load(context: Context, identity: String?): List<VideoFeed.KindedShelf> {
-        val file = file(context)
+    fun load(context: Context, identity: String?): List<VideoFeed.KindedShelf> =
+        loadFromFile(file(context), identity)
+
+    internal fun loadFromFile(
+        file: File,
+        identity: String?,
+    ): List<VideoFeed.KindedShelf> {
         val text = synchronized(lock) {
             runCatching {
                 if (!file.isFile || file.length() > MAX_FILE_BYTES) null
@@ -74,18 +86,35 @@ object VideoFeedCache {
         return decode(text, identity)
     }
 
-    /** Stores [shelves] as the last feed for [identity]. Best-effort. */
+    /**
+     * Replaces the cached feed with the cacheable shelves in
+     * [shelves] for [identity]. Best-effort. When nothing cacheable
+     * stands, the old file is deleted rather than left behind:
+     * an authoritative-empty subscriptions answer must invalidate
+     * the previous snapshot even if the replacement feed is empty
+     * or personal-only.
+     */
     fun save(
         context: Context,
         identity: String?,
         shelves: List<VideoFeed.KindedShelf>,
         nowMs: Long = System.currentTimeMillis(),
+    ) = saveToFile(file(context), identity, shelves, nowMs)
+
+    internal fun saveToFile(
+        file: File,
+        identity: String?,
+        shelves: List<VideoFeed.KindedShelf>,
+        nowMs: Long,
     ) {
-        if (shelves.isEmpty()) return
-        val text = encode(identity, shelves, nowMs) ?: return
+        val text = encode(identity, shelves, nowMs)
         synchronized(lock) {
             runCatching {
-                val file = file(context)
+                if (text == null) {
+                    file.delete()
+                    File(file.parentFile, "$FILE_NAME.tmp").delete()
+                    return@runCatching
+                }
                 val tmp = File(file.parentFile, "$FILE_NAME.tmp")
                 tmp.writeText(text)
                 if (!tmp.renameTo(file)) {
@@ -96,30 +125,35 @@ object VideoFeedCache {
         }
     }
 
-    /** Pure encode; null when nothing cacheable stands. */
+    /**
+     * Pure encode; null when nothing cacheable stands.
+     * History-derived personal shelves are never persisted.
+     */
     fun encode(
         identity: String?,
         shelves: List<VideoFeed.KindedShelf>,
         nowMs: Long,
     ): String? {
-        val cached = shelves.mapNotNull { kinded ->
-            val items = kinded.shelf.items.mapNotNull { item ->
-                val videoId = item.videoId?.takeIf { isCacheableId(it) }
-                    ?: return@mapNotNull null
-                CachedItem(
-                    videoId = videoId,
-                    title = item.title.take(MAX_TEXT_CHARS),
-                    subtitle = item.subtitle.take(MAX_TEXT_CHARS),
-                    thumbnailUrl = item.thumbnailUrl
-                        ?.takeIf { it.startsWith("https://") && it.length <= MAX_URL_CHARS },
-                    durationText = item.durationText?.take(MAX_STAT_CHARS),
-                    viewCountText = item.viewCountText?.take(MAX_STAT_CHARS),
-                    publishedText = item.publishedText?.take(MAX_STAT_CHARS),
-                )
-            }.take(MAX_ITEMS_PER_SHELF)
-            if (items.isEmpty()) null
-            else CachedShelf(kinded.kind.name, items)
-        }
+        val cached = shelves
+            .filter { it.kind !in HISTORY_DERIVED_KINDS }
+            .mapNotNull { kinded ->
+                val items = kinded.shelf.items.mapNotNull { item ->
+                    val videoId = item.videoId?.takeIf { isCacheableId(it) }
+                        ?: return@mapNotNull null
+                    CachedItem(
+                        videoId = videoId,
+                        title = item.title.take(MAX_TEXT_CHARS),
+                        subtitle = item.subtitle.take(MAX_TEXT_CHARS),
+                        thumbnailUrl = item.thumbnailUrl
+                            ?.takeIf { it.startsWith("https://") && it.length <= MAX_URL_CHARS },
+                        durationText = item.durationText?.take(MAX_STAT_CHARS),
+                        viewCountText = item.viewCountText?.take(MAX_STAT_CHARS),
+                        publishedText = item.publishedText?.take(MAX_STAT_CHARS),
+                    )
+                }.take(MAX_ITEMS_PER_SHELF)
+                if (items.isEmpty()) null
+                else CachedShelf(kinded.kind.name, items)
+            }
         if (cached.isEmpty()) return null
         return json.encodeToString(
             CachedFeed.serializer(),
@@ -133,10 +167,13 @@ object VideoFeedCache {
     }
 
     /**
-     * Pure decode + identity guard. Anything malformed — wrong
-     * version, unknown/duplicate kind, oversized or uncacheable
-     * rows — rejects the whole file. The subscriptions shelf
-     * stands only for the exact identity it was cached under.
+     * Pure decode + privacy/identity guards. History-derived
+     * shelves in an older cache file are discarded before any
+     * card is read or deduped. Anything else malformed — wrong
+     * version, unknown/duplicate retained kind, oversized or
+     * uncacheable rows — rejects the whole file. The
+     * subscriptions shelf stands only for the exact identity it
+     * was cached under.
      */
     fun decode(text: String, identity: String?): List<VideoFeed.KindedShelf> {
         if (text.length > MAX_FILE_BYTES) return emptyList()
@@ -151,13 +188,22 @@ object VideoFeedCache {
             VideoFeed.ShelfKind.entries.firstOrNull { it.name == shelf.kind }
                 ?: return emptyList()
         }
-        if (kinds.distinct().size != kinds.size) return emptyList()
+        // Older builds persisted personal shelves. Discard them
+        // before validation/dedupe so cleared history cannot
+        // appear on the first frame or suppress a public card
+        // with the same video id.
+        val retained = kinds.zip(feed.shelves)
+            .filter { (kind, _) -> kind !in HISTORY_DERIVED_KINDS }
+        if (retained.isEmpty()) return emptyList()
+        if (retained.map { it.first }.distinct().size != retained.size) {
+            return emptyList()
+        }
         val subscriptionsVisible = identity != null &&
             feed.identityHash != null &&
             feed.identityHash == identityHash(identity)
         val seen = HashSet<String>()
         val out = mutableListOf<VideoFeed.KindedShelf>()
-        for ((kind, shelf) in kinds.zip(feed.shelves).sortedBy { it.first.ordinal }) {
+        for ((kind, shelf) in retained.sortedBy { it.first.ordinal }) {
             if (kind == VideoFeed.ShelfKind.SUBSCRIPTIONS && !subscriptionsVisible) {
                 continue
             }
@@ -210,6 +256,11 @@ object VideoFeedCache {
             "://" !in videoId && videoId.none { it.isWhitespace() }
 
     private fun file(context: Context) = File(context.cacheDir, FILE_NAME)
+
+    private val HISTORY_DERIVED_KINDS = setOf(
+        VideoFeed.ShelfKind.MOST_SEARCHED,
+        VideoFeed.ShelfKind.RECENT,
+    )
 
     private const val FILE_NAME = "video_feed_cache.json"
     private const val VERSION = 1

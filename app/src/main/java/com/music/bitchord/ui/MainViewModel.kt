@@ -2038,12 +2038,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * used to wait for all 65 channel uploads plus extras and
      * subscriptions and show nothing for 3-4s. Now, in order:
      *
-     * 1. The disk-cached last feed stands instantly
-     *    ([VideoFeedCache], subscriptions shelf identity-guarded),
-     *    unless this is a pull-refresh with a feed already on
-     *    screen ([showCached] false — never regress to the cache).
-     * 2. Local shelves (most searched / listen again) replace the
-     *    cached personal shelves — local truth, even when empty.
+     * 1. The disk-cached public/subscriptions shelves stand
+     *    instantly ([VideoFeedCache], subscriptions identity-
+     *    guarded), unless this is a pull-refresh with a feed
+     *    already on screen ([showCached] false — never regress
+     *    to the cache). History-derived shelves are never cached.
+     * 2. Local shelves (most searched / listen again) publish
+     *    only from current local records — local truth, even
+     *    when empty, so cleared history never resurfaces.
      * 3. Manipuri is fetched first, before the other 45 channels
      *    compete for the uploads gate; with no cached Manipuri
      *    shelf it publishes progressively as channels land.
@@ -2055,7 +2057,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * Hindi/English stay fill-only. Only a feed with nothing at
      * all — no cache, no local, every network source empty — is
      * the connection error. The final merged feed is written back
-     * to the disk cache when any fresh network shelf landed.
+     * to the disk cache when any fresh network shelf landed; an
+     * authoritative-empty subscriptions answer always rewrites
+     * (or clears) it so the old snapshot cannot return.
      */
     private suspend fun fetchVideo(
         identity: String?,
@@ -2167,10 +2171,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        // 1. Cached last feed, instantly.
+        // 1. Cached public/subscriptions shelves, instantly.
         if (showCached) publish()
 
-        // 2. Local shelves replace cached personal shelves.
+        // 2. Personal shelves derive only from current local records.
         val localMostSearched = SearchHistory.mostSearched(20)
         val localRecent = runCatching {
             ListeningStats.recentTracks(VideoFeed.RECENT_FETCH)
@@ -2271,16 +2275,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         if (!accepts()) return
         publish(final = true)
-        // Write the merged feed back only when a fresh network
-        // shelf actually landed; an all-failed refresh keeps the
-        // older cache (and its timestamp) standing.
-        val (finalShown, freshNetworkLanded) = synchronized(lock) {
-            val freshKinds = freshNetworkKindsLocked()
-            shown to freshKinds.any { kind ->
-                shown.any { it.kind == kind }
+        // Write the merged feed back when a fresh network shelf
+        // actually landed; an all-failed refresh otherwise keeps
+        // the older cache (and its timestamp) standing. The one
+        // exception is authoritative-empty subscriptions: always
+        // replace/clear the file, even when the final feed is
+        // empty or personal-only, so the old subscriptions
+        // snapshot cannot resurface on the next cold launch.
+        val (finalShown, freshNetworkLanded, authoritativeEmpty) =
+            synchronized(lock) {
+                val freshKinds = freshNetworkKindsLocked()
+                Triple(
+                    shown,
+                    freshKinds.any { kind -> shown.any { it.kind == kind } },
+                    subscriptionsAuthoritativeEmpty,
+                )
             }
-        }
-        if (freshNetworkLanded && finalShown.isNotEmpty() && accepts()) {
+        if (((freshNetworkLanded && finalShown.isNotEmpty()) ||
+                authoritativeEmpty) && accepts()
+        ) {
             withContext(Dispatchers.IO) {
                 VideoFeedCache.save(getApplication<Application>(), identity, finalShown)
             }
