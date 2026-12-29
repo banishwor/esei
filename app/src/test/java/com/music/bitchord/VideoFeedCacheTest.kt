@@ -449,6 +449,43 @@ class VideoFeedCacheTest {
     }
 
     @Test
+    fun thickPersonalSnapshotDropsCachedFillShelves() {
+        // Friday HOLD on e20f1123: with thick personal shelves
+        // (fill=false) Hindi/English are dropped from display and
+        // not fetched, so the cache snapshot must come from the
+        // fill-filtered base. Snapshotting the unfiltered base
+        // wrote them back to disk forever, flashing them on every
+        // cold start before local shelves dropped them.
+        val baseAtStart = listOf(
+            shelf(VideoFeed.ShelfKind.MANIPURI, "old-mani"),
+            shelf(VideoFeed.ShelfKind.HINDI, "hindi1"),
+            shelf(VideoFeed.ShelfKind.ENGLISH, "english1"),
+        )
+        val snapshot = VideoFeed.cacheSnapshot(
+            VideoFeed.fillFilteredBase(baseAtStart, fill = false),
+            listOf(shelf(VideoFeed.ShelfKind.MANIPURI, "fresh-mani")),
+        )
+        assertEquals(
+            listOf(VideoFeed.ShelfKind.MANIPURI),
+            snapshot.map { it.kind },
+        )
+        assertEquals(
+            listOf("fresh-mani"),
+            snapshot.single().shelf.items.map { it.videoId },
+        )
+        // Thin personal shelves: fill stands, cached Hindi/English
+        // stay in the base and therefore in the snapshot.
+        assertEquals(
+            listOf(
+                VideoFeed.ShelfKind.MANIPURI,
+                VideoFeed.ShelfKind.HINDI,
+                VideoFeed.ShelfKind.ENGLISH,
+            ),
+            VideoFeed.fillFilteredBase(baseAtStart, fill = true).map { it.kind },
+        )
+    }
+
+    @Test
     fun partialManipuriPublishesOnlyWithEnoughChannelsAndCards() {
         // One channel in: spinner is honester than a shelf that
         // reorders under the thumb.

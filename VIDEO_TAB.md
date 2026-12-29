@@ -76,7 +76,11 @@ main `e26e2b28`).
    Display dedupe is separate from cache metadata: shelves
    are persisted without deduping across kinds, so a public
    card hidden behind a Recent/subscriptions copy remains in
-   its own shelf when that copy clears or leaves. The
+   its own shelf when that copy clears or leaves. The cache
+   snapshot is taken from the fill-filtered base, so once
+   personal shelves are thick the dropped Hindi/English fill
+   shelves leave the cache too instead of flashing on every
+   cold start. The
    subscriptions shelf is
    identity-guarded in the cache: only a SHA-256 hash of the
    caching identity is stored, and the shelf stands only for that

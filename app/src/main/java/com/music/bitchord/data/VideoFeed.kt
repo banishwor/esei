@@ -190,6 +190,26 @@ object VideoFeed {
         personalCount(mostSearched, recent) < PERSONAL_FILL_LIMIT
 
     /**
+     * The retained/cached base once local shelves are known: when
+     * personal shelves are thick ([fill] false) the Hindi/English
+     * fill shelves leave the base entirely. The same filtered
+     * base must feed display and the cache snapshot — snapshotting
+     * the unfiltered base would write Hindi/English back to disk
+     * forever, flashing them on every cold start before local
+     * shelves drop them again.
+     */
+    fun fillFilteredBase(
+        base: List<KindedShelf>,
+        fill: Boolean,
+    ): List<KindedShelf> = if (fill) {
+        base
+    } else {
+        base.filter { kinded ->
+            kinded.kind != ShelfKind.HINDI && kinded.kind != ShelfKind.ENGLISH
+        }
+    }
+
+    /**
      * One mixed subscriptions row from each subscribed channel's
      * uploads, newest first per channel (the order the uploads
      * playlist answers in). No date rides on a [Song], so across

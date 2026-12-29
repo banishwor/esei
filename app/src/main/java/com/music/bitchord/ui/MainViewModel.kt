@@ -2233,10 +2233,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             mostSearched = localMostSearched
             recent = localRecent
             localKnown = true
-            base = baseAtStart.filter { kinded ->
-                fill || (kinded.kind != VideoFeed.ShelfKind.HINDI &&
-                    kinded.kind != VideoFeed.ShelfKind.ENGLISH)
-            }
+            base = VideoFeed.fillFilteredBase(baseAtStart, fill)
         }
         publish()
         if (!accepts()) return
@@ -2340,8 +2337,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     it.kind in networkKinds
                 }
                 Triple(
+                    // Effective (fill-filtered) base, never
+                    // baseAtStart: with thick personal shelves
+                    // Hindi/English are neither shown nor fetched,
+                    // and snapshotting the unfiltered base would
+                    // write them back to disk forever.
                     VideoFeed.cacheSnapshot(
-                        baseAtStart,
+                        effectiveBaseLocked(),
                         freshCacheable,
                         removeSubscriptions = subscriptionsAuthoritativeEmpty,
                     ),
