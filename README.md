@@ -11,6 +11,8 @@
 
 **Esei** is a free Android music player. It puts Manipuri music first, then Hindi and English. You can listen, watch, download for offline, and make your own playlists — no account needed.
 
+**Esei** is a fork of [BitChord](https://github.com/kushagrasinghx/BitChord) by [kushagrasinghx](https://github.com/kushagrasinghx), rebranded and maintained by **Banishwor Athokpam**. All credit for the original app goes to its author and contributors; Esei is distributed under the same GPL-3.0 license.
+
 <br/>
 
 [![Latest release](https://img.shields.io/github/v/release/banishwor/esei?style=for-the-badge&labelColor=0d1117)](https://github.com/banishwor/esei/releases)
@@ -40,9 +42,9 @@
 
 <h1><a id="features"></a>Features</h1>
 
-### What Esei adds on top of BitChord
+### Why Esei instead of BitChord
 
-Esei is built on BitChord (see [License](#license) below). On top of it, Esei adds:
+Esei is a fork of BitChord (see [License](#license) below). On top of it, Esei adds:
 
 - **A Video tab** (off by default) with a Manipuri-first video feed, plain YouTube video search, Listen only and picture-in-picture.
 - **Official-channel shelves** — Manipuri first, then Hindi, then English — in the Video feed.
