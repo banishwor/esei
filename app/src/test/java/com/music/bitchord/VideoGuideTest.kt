@@ -158,35 +158,78 @@ class VideoGuideTest {
     }
 
     @Test
-    fun replayRearmsGuideFromDone() {
-        // Settings replay: a finished/skipped guide is offered
-        // again at the next natural moment, never mid-song.
-        assertEquals(VideoGuideState.PENDING_UPDATE, VideoGuide.replayed())
+    fun updateUserGuideShowsAutomaticallyOnFirstOpen() {
+        // No Replay row (removed 29 Dec 2026, test-only): the
+        // automatic offer is the only path. An update install
+        // derives PENDING_UPDATE and shows at the first natural
+        // moment on first open — no listening threshold.
+        val state = VideoGuide.initial(
+            null, toggleEverTouched = false, onboardingComplete = true,
+        )
+        assertEquals(VideoGuideState.PENDING_UPDATE, state)
         assertTrue(
             VideoGuide.shouldShow(
-                VideoGuide.replayed(),
-                onboardingComplete = true,
-                atNaturalMoment = true,
+                state, onboardingComplete = true, atNaturalMoment = true,
+            ),
+        )
+        // Still never mid-song / off Home, and never over welcome.
+        assertFalse(
+            VideoGuide.shouldShow(
+                state, onboardingComplete = true, atNaturalMoment = false,
             ),
         )
         assertFalse(
             VideoGuide.shouldShow(
-                VideoGuide.replayed(),
-                onboardingComplete = true,
-                atNaturalMoment = false,
+                state, onboardingComplete = false, atNaturalMoment = true,
             ),
         )
     }
 
     @Test
-    fun replayAlreadyOnCompletesOnlyOnGenuineOffToOn() {
+    fun newUserGuideShowsAutomaticallyAfterSomeListening() {
+        // Fresh install derives PENDING_FRESH; the offer waits
+        // for ~3 songs or ~10 minutes, then shows automatically
+        // at a natural moment. Either threshold alone is enough.
+        val state = VideoGuide.initial(
+            null, toggleEverTouched = false, onboardingComplete = false,
+        )
+        assertEquals(VideoGuideState.PENDING_FRESH, state)
+        assertFalse(
+            VideoGuide.shouldShow(
+                state, onboardingComplete = true, atNaturalMoment = true,
+                totalPlays = 2, totalListenedMs = 9L * 60_000L,
+            ),
+        )
+        assertTrue(
+            VideoGuide.shouldShow(
+                state, onboardingComplete = true, atNaturalMoment = true,
+                totalPlays = 3, totalListenedMs = 0L,
+            ),
+        )
+        assertTrue(
+            VideoGuide.shouldShow(
+                state, onboardingComplete = true, atNaturalMoment = true,
+                totalPlays = 0, totalListenedMs = 10L * 60_000L,
+            ),
+        )
+        // Threshold met but mid-song: still waits.
+        assertFalse(
+            VideoGuide.shouldShow(
+                state, onboardingComplete = true, atNaturalMoment = false,
+                totalPlays = 99, totalListenedMs = Long.MAX_VALUE / 2,
+            ),
+        )
+    }
+
+    @Test
+    fun alreadyOnWalkthroughCompletesOnlyOnGenuineOffToOn() {
         // Started off, tapped on: the original walkthrough end.
         assertTrue(
             VideoGuide.walkthroughCompletes(
                 walkthrough = true, tabEnabled = true, startedEnabled = false,
             ),
         )
-        // Replay started already on: no jump before the spotlight
+        // Started already on: no jump before the spotlight
         // is seen; Done/Skip/Back ends it instead.
         assertFalse(
             VideoGuide.walkthroughCompletes(

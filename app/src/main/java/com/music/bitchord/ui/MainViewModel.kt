@@ -19,6 +19,7 @@ import com.music.bitchord.playback.ChristmasProgress
 import com.music.bitchord.data.TopPicks
 import com.music.bitchord.data.VideoChannelList
 import com.music.bitchord.data.VideoFeed
+import com.music.bitchord.data.VideoFeedCache
 import com.music.bitchord.data.VideoYouTubeSearch
 import com.music.bitchord.data.AppleArtistPhotos
 import com.music.bitchord.data.model.ArtistRef
@@ -1874,7 +1875,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (feed == Feed.VIDEO) {
             // Tracked as the video job so an identity switch can cancel
             // it; the refreshing flag clears when that job settles.
-            launchVideoFetch { _refreshing.value = _refreshing.value - feed }
+            launchVideoFetch(showCached = false) { _refreshing.value = _refreshing.value - feed }
             return
         }
         viewModelScope.launch {
@@ -1987,7 +1988,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * publishes while that identity is still the one asking (see
      * [fetchVideo]); [onDone] runs however the fetch settles.
      */
-    private fun launchVideoFetch(onDone: () -> Unit = {}) {
+    private fun launchVideoFetch(
+        showCached: Boolean = true,
+        onDone: () -> Unit = {},
+    ) {
         videoRequested = true
         val identity = videoIdentityKey()
         videoRequestedFor = identity
@@ -1995,7 +1999,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         videoJob?.cancel()
         videoJob = viewModelScope.launch {
             try {
-                fetchVideo(identity, generation)
+                fetchVideo(identity, generation, showCached)
             } finally {
                 onDone()
             }
@@ -2017,89 +2021,269 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _video.value = UiState.Loading
     }
 
+    /** Current-language title for a cached/progressive shelf kind. */
+    private fun videoShelfTitle(kind: VideoFeed.ShelfKind): String = text(
+        when (kind) {
+            VideoFeed.ShelfKind.MOST_SEARCHED -> R.string.video_shelf_most_searched
+            VideoFeed.ShelfKind.RECENT -> R.string.shelf_listen_again
+            VideoFeed.ShelfKind.SUBSCRIPTIONS -> R.string.video_shelf_subscriptions
+            VideoFeed.ShelfKind.MANIPURI -> R.string.video_shelf_new_manipuri
+            VideoFeed.ShelfKind.HINDI -> R.string.video_shelf_new_hindi
+            VideoFeed.ShelfKind.ENGLISH -> R.string.video_shelf_new_english
+        },
+    )
+
     /**
-     * Phase 1B feed assembly. Personal sources are local and
-     * instant; the default shelves are channel-seeded — each
-     * official channel's uploads (see [VideoChannelList] for
-     * which list stands), merged round-robin by rank in
-     * [VideoFeed.assemble], with Manipuri alone taking up to
-     * two plain-YouTube search extras under its channel
-     * cards. Hindi/English are fill-only: fetched only while
-     * the personal shelves are thin, so a grown feed never
-     * pays for uploads pages whose shelves would drop. A
-     * failed channel contributes nothing; only a feed with
-     * nothing at all is an error.
+     * Progressive + cached feed (Bani, 29 Dec 2026). First press
+     * used to wait for all 65 channel uploads plus extras and
+     * subscriptions and show nothing for 3-4s. Now, in order:
+     *
+     * 1. The disk-cached last feed stands instantly
+     *    ([VideoFeedCache], subscriptions shelf identity-guarded),
+     *    unless this is a pull-refresh with a feed already on
+     *    screen ([showCached] false — never regress to the cache).
+     * 2. Local shelves (most searched / listen again) replace the
+     *    cached personal shelves — local truth, even when empty.
+     * 3. Manipuri is fetched first, before the other 45 channels
+     *    compete for the uploads gate; with no cached Manipuri
+     *    shelf it publishes progressively as channels land.
+     * 4. Subscriptions / Hindi / English / Manipuri extras publish
+     *    as each lands, swapping their cached shelf only once
+     *    complete. A source that lands empty keeps its cached
+     *    shelf — quiet refresh never blanks what is on screen.
+     *
+     * Hindi/English stay fill-only. Only a feed with nothing at
+     * all — no cache, no local, every network source empty — is
+     * the connection error. The final merged feed is written back
+     * to the disk cache when any fresh network shelf landed.
      */
-    private suspend fun fetchVideo(identity: String?, generation: Int) {
-        val mostSearched = SearchHistory.mostSearched(20)
-        val recent = runCatching { ListeningStats.recentTracks(VideoFeed.RECENT_FETCH) }
-            .getOrDefault(emptyList())
-        val channels = VideoChannelList.current(getApplication<Application>())
-        val fill = VideoFeed.fillDefaultsStand(mostSearched, recent)
-        // Signed-in only; signed out the row is hidden, not empty.
-        // Asked only while the identity that started this fetch is
-        // still the one asking — after a switch the session belongs
-        // to someone else, and their subscriptions are not this
-        // fetch's to publish.
-        val wantSubscriptions = identity != null && _signedIn.value &&
-            videoIdentity.accepts(generation, identity, videoIdentityKey())
-        val fetched = coroutineScope {
-            val manipuri = async {
-                VideoYouTubeSearch.channelUploads(channels.manipuri.map { it.channelId })
-            }
-            val extras = async {
-                VideoYouTubeSearch.search(VideoFeed.MANIPURI_EXTRAS_QUERY)
-                    .getOrDefault(emptyList())
-            }
-            val hindi = async {
-                if (!fill) emptyList()
-                else VideoYouTubeSearch.channelUploads(channels.hindi.map { it.channelId })
-            }
-            val english = async {
-                if (!fill) emptyList()
-                else VideoYouTubeSearch.channelUploads(channels.english.map { it.channelId })
-            }
-            val subscriptions = async {
-                if (!wantSubscriptions) emptyList()
-                else YtMusicRepository.subscriptionUploads().getOrDefault(emptyList())
-            }
-            VideoFetch(
-                manipuri.await(), extras.await(), hindi.await(),
-                english.await(), subscriptions.await(),
+    private suspend fun fetchVideo(
+        identity: String?,
+        generation: Int,
+        showCached: Boolean,
+    ) {
+        fun accepts() = videoIdentity.accepts(generation, identity, videoIdentityKey())
+
+        val cached = withContext(Dispatchers.IO) {
+            VideoFeedCache.load(getApplication<Application>(), identity)
+        }.map { kinded ->
+            kinded.copy(
+                shelf = kinded.shelf.copy(title = videoShelfTitle(kinded.kind)),
             )
         }
-        val manipuri = fetched.manipuri
-        val extras = fetched.extras
-        val hindi = fetched.hindi
-        val english = fetched.english
-        val subscriptions = fetched.subscriptions
-        val shelves = VideoFeed.assemble(
-            mostSearched = mostSearched,
-            recent = recent,
-            manipuriChannels = manipuri,
-            mostSearchedTitle = text(R.string.video_shelf_most_searched),
-            recentTitle = text(R.string.shelf_listen_again),
-            defaultTitle = text(R.string.video_shelf_new_manipuri),
-            subscriptions = subscriptions,
-            subscriptionsTitle = text(R.string.video_shelf_subscriptions),
-            manipuriExtras = extras,
-            hindiChannels = hindi,
-            hindiTitle = text(R.string.video_shelf_new_hindi),
-            englishChannels = english,
-            englishTitle = text(R.string.video_shelf_new_english),
-        )
-        // A switch or sign-out while this was in flight has already
-        // invalidated the feed and asked for the new identity's;
-        // this answer is for someone who is no longer here.
-        if (!videoIdentity.accepts(generation, identity, videoIdentityKey())) return
-        // No shelves at all means every network source came back
-        // empty — in practice the connection failed. Say so; the
-        // old Explore wording left offline indistinguishable from
-        // an empty feed (RC must-fix, 27 Dec 2026).
-        _video.value = if (shelves.isEmpty()) {
-            UiState.Error(text(R.string.video_connection_failed))
-        } else {
-            UiState.Success(shelves)
+        if (!accepts()) return
+        val cachedKinds = cached.map { it.kind }.toSet()
+
+        // Parts and the shown merge, guarded together: Manipuri
+        // progress callbacks and the later shelf fetches publish
+        // from different coroutines.
+        val lock = Any()
+        var base = cached
+        var localKnown = false
+        var mostSearched: List<SearchHistoryEntity> = emptyList()
+        var recent: List<Song> = emptyList()
+        var manipuri: List<List<Song>> = emptyList()
+        var manipuriComplete = false
+        var manipuriChannelCards = 0
+        var manipuriPartialPublishable = false
+        var extras: List<Song>? = null
+        var subscriptions: List<List<Song>>? = null
+        var subscriptionsAuthoritativeEmpty = false
+        var hindi: List<List<Song>>? = null
+        var english: List<List<Song>>? = null
+        var shown: List<VideoFeed.KindedShelf> = emptyList()
+
+        fun freshNetworkKindsLocked(): Set<VideoFeed.ShelfKind> = buildSet {
+            // Complete Manipuri swaps its cached shelf only when
+            // channel cards actually landed: extras alone (every
+            // channel failed) must not replace a full cached shelf
+            // with two search cards. With no cache, extras alone
+            // still stand rather than nothing.
+            if ((manipuriComplete &&
+                    (manipuriChannelCards > 0 ||
+                        VideoFeed.ShelfKind.MANIPURI !in cachedKinds)) ||
+                (VideoFeed.ShelfKind.MANIPURI !in cachedKinds &&
+                    manipuriPartialPublishable)
+            ) {
+                add(VideoFeed.ShelfKind.MANIPURI)
+            }
+            if (subscriptions != null) add(VideoFeed.ShelfKind.SUBSCRIPTIONS)
+            if (hindi != null) add(VideoFeed.ShelfKind.HINDI)
+            if (english != null) add(VideoFeed.ShelfKind.ENGLISH)
+        }
+
+        // Caller holds [lock]. Returns the merged shelves to show,
+        // or null when this stage must not publish yet (pull-
+        // refresh before any fresh network shelf lands).
+        fun mergedLocked(final: Boolean): List<VideoFeed.KindedShelf>? {
+            val networkKinds = freshNetworkKindsLocked()
+            if (!showCached && !final && networkKinds.isEmpty()) return null
+            val fresh = if (!localKnown) {
+                emptyList()
+            } else {
+                VideoFeed.assembleKinded(
+                    mostSearched = mostSearched,
+                    recent = recent,
+                    manipuriChannels = manipuri,
+                    mostSearchedTitle = videoShelfTitle(VideoFeed.ShelfKind.MOST_SEARCHED),
+                    recentTitle = videoShelfTitle(VideoFeed.ShelfKind.RECENT),
+                    defaultTitle = videoShelfTitle(VideoFeed.ShelfKind.MANIPURI),
+                    subscriptions = subscriptions ?: emptyList(),
+                    subscriptionsTitle = videoShelfTitle(VideoFeed.ShelfKind.SUBSCRIPTIONS),
+                    manipuriExtras = extras ?: emptyList(),
+                    hindiChannels = hindi ?: emptyList(),
+                    hindiTitle = videoShelfTitle(VideoFeed.ShelfKind.HINDI),
+                    englishChannels = english ?: emptyList(),
+                    englishTitle = videoShelfTitle(VideoFeed.ShelfKind.ENGLISH),
+                ).filter { kinded ->
+                    kinded.kind == VideoFeed.ShelfKind.MOST_SEARCHED ||
+                        kinded.kind == VideoFeed.ShelfKind.RECENT ||
+                        kinded.kind in networkKinds
+                }
+            }
+            // A successful subscriptions answer with nothing in
+            // it is authoritative (unsubscribed all): the cached
+            // shelf leaves. A failed answer keeps it (above).
+            val effectiveBase = if (subscriptionsAuthoritativeEmpty) {
+                base.filter { it.kind != VideoFeed.ShelfKind.SUBSCRIPTIONS }
+            } else {
+                base
+            }
+            return VideoFeed.mergeKinded(effectiveBase, fresh)
+        }
+
+        fun publish(final: Boolean = false) {
+            val merged = synchronized(lock) {
+                mergedLocked(final)?.also { shown = it }
+            } ?: return
+            if (!accepts()) return
+            if (merged.isNotEmpty()) {
+                _video.value = UiState.Success(merged.map { it.shelf })
+            } else if (final) {
+                // Nothing at all: no cache, no local shelves, every
+                // network source empty — in practice the connection
+                // failed. Say so (RC must-fix, 27 Dec 2026).
+                _video.value = UiState.Error(text(R.string.video_connection_failed))
+            }
+        }
+
+        // 1. Cached last feed, instantly.
+        if (showCached) publish()
+
+        // 2. Local shelves replace cached personal shelves.
+        val localMostSearched = SearchHistory.mostSearched(20)
+        val localRecent = runCatching {
+            ListeningStats.recentTracks(VideoFeed.RECENT_FETCH)
+        }.getOrDefault(emptyList())
+        val channels = VideoChannelList.current(getApplication<Application>())
+        val fill = VideoFeed.fillDefaultsStand(localMostSearched, localRecent)
+        synchronized(lock) {
+            mostSearched = localMostSearched
+            recent = localRecent
+            localKnown = true
+            base = cached.filter { kinded ->
+                kinded.kind != VideoFeed.ShelfKind.MOST_SEARCHED &&
+                    kinded.kind != VideoFeed.ShelfKind.RECENT &&
+                    (fill || (kinded.kind != VideoFeed.ShelfKind.HINDI &&
+                        kinded.kind != VideoFeed.ShelfKind.ENGLISH))
+            }
+        }
+        publish()
+        if (!accepts()) return
+
+        // Signed-in only; signed out the row is hidden, not empty.
+        // Re-checked right before the subscriptions fetch starts —
+        // after a switch the session belongs to someone else, and
+        // their subscriptions are not this fetch's to publish.
+        fun wantSubscriptions() = identity != null && _signedIn.value && accepts()
+
+        coroutineScope {
+            // 3. Manipuri first; extras ride alongside.
+            val extrasJob = async {
+                val landed = VideoYouTubeSearch.search(VideoFeed.MANIPURI_EXTRAS_QUERY)
+                    .getOrDefault(emptyList())
+                synchronized(lock) { extras = landed }
+                publish()
+            }
+            val manipuriJob = async {
+                val landed = VideoYouTubeSearch.channelUploads(
+                    channels.manipuri.map { it.channelId },
+                ) { landedCount, total, snapshot ->
+                    val publishable = VideoFeed.shouldPublishPartial(
+                        landedCount,
+                        total,
+                        VideoFeed.manipuriSongs(snapshot, emptyList()).size,
+                    )
+                    synchronized(lock) {
+                        manipuri = snapshot
+                        if (publishable) manipuriPartialPublishable = true
+                    }
+                    if (publishable) publish()
+                }
+                synchronized(lock) {
+                    manipuri = landed
+                    manipuriComplete = true
+                    manipuriChannelCards =
+                        VideoFeed.channelSeededSongs(landed).size
+                }
+                publish()
+            }
+            manipuriJob.await()
+
+            // 4. The rest publish as each lands.
+            val subscriptionsJob = launch {
+                if (!wantSubscriptions()) {
+                    synchronized(lock) { subscriptions = emptyList() }
+                } else {
+                    val answer = YtMusicRepository.subscriptionUploads()
+                    synchronized(lock) {
+                        subscriptions = answer.getOrDefault(emptyList())
+                        subscriptionsAuthoritativeEmpty =
+                            answer.isSuccess &&
+                                VideoFeed.subscriptionSongs(subscriptions!!).isEmpty()
+                    }
+                }
+                publish()
+            }
+            val hindiJob = launch {
+                val landed = if (!fill) {
+                    emptyList()
+                } else {
+                    VideoYouTubeSearch.channelUploads(channels.hindi.map { it.channelId })
+                }
+                synchronized(lock) { hindi = landed }
+                publish()
+            }
+            val englishJob = launch {
+                val landed = if (!fill) {
+                    emptyList()
+                } else {
+                    VideoYouTubeSearch.channelUploads(channels.english.map { it.channelId })
+                }
+                synchronized(lock) { english = landed }
+                publish()
+            }
+            extrasJob.await()
+            subscriptionsJob.join()
+            hindiJob.join()
+            englishJob.join()
+        }
+
+        if (!accepts()) return
+        publish(final = true)
+        // Write the merged feed back only when a fresh network
+        // shelf actually landed; an all-failed refresh keeps the
+        // older cache (and its timestamp) standing.
+        val (finalShown, freshNetworkLanded) = synchronized(lock) {
+            val freshKinds = freshNetworkKindsLocked()
+            shown to freshKinds.any { kind ->
+                shown.any { it.kind == kind }
+            }
+        }
+        if (freshNetworkLanded && finalShown.isNotEmpty() && accepts()) {
+            withContext(Dispatchers.IO) {
+                VideoFeedCache.save(getApplication<Application>(), identity, finalShown)
+            }
         }
     }
 
@@ -4614,15 +4798,6 @@ internal fun listenerCacheKeysOf(keys: Collection<String>, accountId: String): L
  * in flight, including a signed-out fetch's — null is the signed-out
  * identity, not "nobody", so it is guarded like any other.
  */
-/** One Video feed fetch's answers, gathered in parallel. */
-private data class VideoFetch(
-    val manipuri: List<List<Song>>,
-    val extras: List<Song>,
-    val hindi: List<List<Song>>,
-    val english: List<List<Song>>,
-    val subscriptions: List<List<Song>>,
-)
-
 internal class VideoFeedIdentityGuard {
     private var generation = 0
     private var identity: String? = null

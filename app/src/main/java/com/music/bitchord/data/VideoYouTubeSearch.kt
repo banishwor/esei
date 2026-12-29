@@ -7,7 +7,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -64,29 +66,53 @@ object VideoYouTubeSearch {
      * place; concurrency is bounded so three shelves never ask
      * ~65 pages at once.
      */
-    suspend fun channelUploads(channelIds: List<String>): List<List<Song>> =
-        coroutineScope {
-            channelIds
-                .filter { CHANNEL_ID.matches(it) }
-                .distinct()
-                .take(MAX_CHANNEL_UPLOADS)
-                .map { channelId ->
-                    async {
-                        uploadsGate.withPermit {
-                            try {
-                                parseUploads(
-                                    Innertube.webBrowse("VLUU" + channelId.drop(2)),
-                                )
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (failure: Throwable) {
-                                emptyList()
-                            }
+    suspend fun channelUploads(
+        channelIds: List<String>,
+        onProgress: ((landed: Int, total: Int, uploads: List<List<Song>>) -> Unit)? = null,
+    ): List<List<Song>> = coroutineScope {
+        val ids = channelIds
+            .filter { CHANNEL_ID.matches(it) }
+            .distinct()
+            .take(MAX_CHANNEL_UPLOADS)
+        // Progressive snapshots for the first shelf a reader waits
+        // on (Manipuri): slots stay in asked order, pending
+        // channels read as empty, and each landing publishes a
+        // snapshot so the shelf can stand before every channel
+        // answers. The mutex serialises snapshot + callback, so
+        // an older snapshot can never land after a newer one.
+        val slots = arrayOfNulls<List<Song>>(ids.size)
+        var landed = 0
+        val progressLock = Mutex()
+        ids.mapIndexed { index, channelId ->
+            async {
+                val uploads = uploadsGate.withPermit {
+                    try {
+                        parseUploads(
+                            Innertube.webBrowse("VLUU" + channelId.drop(2)),
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Throwable) {
+                        emptyList()
+                    }
+                }
+                if (onProgress != null) {
+                    progressLock.withLock {
+                        slots[index] = uploads
+                        landed++
+                        runCatching {
+                            onProgress(
+                                landed,
+                                ids.size,
+                                slots.map { it ?: emptyList() },
+                            )
                         }
                     }
                 }
-                .awaitAll()
-        }
+                uploads
+            }
+        }.awaitAll()
+    }
 
     /** Channels one [channelUploads] ask reads; bounds the fan-out. */
     private const val MAX_CHANNEL_UPLOADS = 40
