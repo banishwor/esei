@@ -320,6 +320,135 @@ class VideoFeedCacheTest {
     }
 
     @Test
+    fun failedRefreshRetainsVisiblePublicCardsWithEmptyDisk() {
+        // Lucy follow-up (29 Dec 2026): good cards A/B are on
+        // screen, the disk cache is absent, history is empty and
+        // every refresh source fails. The retained visible base
+        // is the final merge, so the feed stands instead of
+        // falling into Connection failed. Personal shelves on
+        // screen never carry over; local records re-derive them.
+        val visible = listOf(
+            shelf(VideoFeed.ShelfKind.MOST_SEARCHED, "searched"),
+            shelf(VideoFeed.ShelfKind.RECENT, "recent"),
+            shelf(VideoFeed.ShelfKind.SUBSCRIPTIONS, "sub1"),
+            shelf(VideoFeed.ShelfKind.MANIPURI, "a", "b"),
+        )
+        val base = VideoFeed.presentationBase(
+            cached = emptyList(),
+            visible = visible,
+            visibleIdentity = "listener-a",
+            identity = "listener-a",
+        )
+        val final = VideoFeed.mergeKinded(base, emptyList())
+        assertEquals(
+            listOf(
+                VideoFeed.ShelfKind.SUBSCRIPTIONS,
+                VideoFeed.ShelfKind.MANIPURI,
+            ),
+            final.map { it.kind },
+        )
+        assertEquals(
+            listOf("a", "b"),
+            final.first { it.kind == VideoFeed.ShelfKind.MANIPURI }
+                .shelf.items.map { it.videoId },
+        )
+
+        // Visible wins over an older disk copy of the same kind.
+        val olderDisk = listOf(
+            shelf(VideoFeed.ShelfKind.MANIPURI, "old"),
+            shelf(VideoFeed.ShelfKind.HINDI, "hindi1"),
+        )
+        val withDisk = VideoFeed.presentationBase(
+            olderDisk, visible, "listener-a", "listener-a",
+        )
+        assertEquals(
+            listOf("a", "b"),
+            withDisk.first { it.kind == VideoFeed.ShelfKind.MANIPURI }
+                .shelf.items.map { it.videoId },
+        )
+
+        // Account switch / sign-out: no prior identity's private
+        // rows survive retention. Public cards may stand.
+        for (identity in listOf("listener-b", null)) {
+            val switched = VideoFeed.presentationBase(
+                emptyList(), visible, "listener-a", identity,
+            )
+            assertEquals(
+                listOf(VideoFeed.ShelfKind.MANIPURI),
+                switched.map { it.kind },
+            )
+            assertEquals(
+                listOf("a", "b"),
+                switched.single().shelf.items.map { it.videoId },
+            )
+        }
+    }
+
+    @Test
+    fun publicMetadataSurvivesHistoryDedupeAndClear() {
+        // Lucy follow-up: Recent A hides public A on screen
+        // (display dedupe), but the persisted snapshot must keep
+        // public A/B. Clearing Recent and cold-reopening then
+        // shows the full public shelf, with no Recent shelf.
+        val fresh = listOf(
+            shelf(VideoFeed.ShelfKind.RECENT, "a"),
+            shelf(VideoFeed.ShelfKind.MANIPURI, "a", "b"),
+        )
+        val shown = VideoFeed.mergeKinded(emptyList(), fresh)
+        assertEquals(
+            listOf("b"),
+            shown.first { it.kind == VideoFeed.ShelfKind.MANIPURI }
+                .shelf.items.map { it.videoId },
+        )
+        val snapshot = VideoFeed.cacheSnapshot(emptyList(), fresh)
+        assertEquals(
+            listOf("a", "b"),
+            snapshot.single().shelf.items.map { it.videoId },
+        )
+        val text = VideoFeedCache.encode("listener-a", snapshot, nowMs = 1_000L)!!
+        val cold = VideoFeed.mergeKinded(
+            VideoFeedCache.decode(text, "listener-a"),
+            emptyList(), // Recent cleared: no fresh personal shelf.
+        )
+        assertEquals(
+            listOf(VideoFeed.ShelfKind.MANIPURI),
+            cold.map { it.kind },
+        )
+        assertEquals(
+            listOf("a", "b"),
+            cold.single().shelf.items.map { it.videoId },
+        )
+
+        // Same independence across public kinds: subscriptions A
+        // hiding Manipuri A today must not destroy Manipuri
+        // metadata if subscriptions later leaves authoritatively.
+        val both = VideoFeed.cacheSnapshot(
+            emptyList(),
+            listOf(
+                shelf(VideoFeed.ShelfKind.SUBSCRIPTIONS, "a"),
+                shelf(VideoFeed.ShelfKind.MANIPURI, "a", "b"),
+            ),
+        )
+        val decoded = VideoFeedCache.decode(
+            VideoFeedCache.encode("listener-a", both, nowMs = 2_000L)!!,
+            "listener-a",
+        )
+        assertEquals(
+            listOf("a", "b"),
+            decoded.first { it.kind == VideoFeed.ShelfKind.MANIPURI }
+                .shelf.items.map { it.videoId },
+        )
+        val afterSubsLeave = VideoFeed.mergeKinded(
+            VideoFeed.cacheSnapshot(decoded, emptyList(), removeSubscriptions = true),
+            emptyList(),
+        )
+        assertEquals(
+            listOf("a", "b"),
+            afterSubsLeave.single().shelf.items.map { it.videoId },
+        )
+    }
+
+    @Test
     fun partialManipuriPublishesOnlyWithEnoughChannelsAndCards() {
         // One channel in: spinner is honester than a shelf that
         // reorders under the thumb.

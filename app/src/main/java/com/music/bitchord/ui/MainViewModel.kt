@@ -225,6 +225,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var videoJob: Job? = null
 
     /**
+     * Raw kinded shelves presently shown, before display dedupe,
+     * and whose they are. A pull-refresh retains their public /
+     * same-identity subscriptions shelves as its base, so a
+     * failed refresh cannot blank good cards merely because the
+     * disk cache is absent or older than the screen. History
+     * shelves in here are never retained across a fetch; they
+     * are re-derived from current local records.
+     */
+    private var videoShownKinded: List<VideoFeed.KindedShelf> = emptyList()
+    private var videoShownFor: String? = null
+
+    /**
      * The watch page's channel-tap shelf: "More from <channel>" for
      * the channel last tapped there, or null while it is folded away.
      * [channel] is the cleaned channel name the shelf belongs to, so
@@ -1996,10 +2008,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val identity = videoIdentityKey()
         videoRequestedFor = identity
         val generation = videoIdentity.begin(identity)
+        // Snapshot the screen at the press, before cancelling any
+        // fetch that might still publish into it.
+        val visible = videoShownKinded
+        val visibleFor = videoShownFor
         videoJob?.cancel()
         videoJob = viewModelScope.launch {
             try {
-                fetchVideo(identity, generation, showCached)
+                fetchVideo(identity, generation, showCached, visible, visibleFor)
             } finally {
                 onDone()
             }
@@ -2018,6 +2034,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         videoIdentity.invalidate()
         videoJob?.cancel()
         videoJob = null
+        videoShownKinded = emptyList()
+        videoShownFor = null
         _video.value = UiState.Loading
     }
 
@@ -2040,9 +2058,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *
      * 1. The disk-cached public/subscriptions shelves stand
      *    instantly ([VideoFeedCache], subscriptions identity-
-     *    guarded), unless this is a pull-refresh with a feed
-     *    already on screen ([showCached] false — never regress
-     *    to the cache). History-derived shelves are never cached.
+     *    guarded). Shelves already on screen for this identity
+     *    win over the disk copy and are retained as the refresh
+     *    base ([showCached] false publishes nothing until fresh
+     *    shelves land or the fetch settles), so an absent or
+     *    older cache file cannot blank or regress good visible
+     *    cards. History-derived shelves are never cached and
+     *    never retained from the screen.
      * 2. Local shelves (most searched / listen again) publish
      *    only from current local records — local truth, even
      *    when empty, so cleared history never resurfaces.
@@ -2056,8 +2078,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      *
      * Hindi/English stay fill-only. Only a feed with nothing at
      * all — no cache, no local, every network source empty — is
-     * the connection error. The final merged feed is written back
-     * to the disk cache when any fresh network shelf landed; an
+     * the connection error. The cacheable snapshot — merged without
+     * display dedupe, so history cannot evict public metadata —
+     * is written back when any fresh network shelf landed; an
      * authoritative-empty subscriptions answer always rewrites
      * (or clears) it so the old snapshot cannot return.
      */
@@ -2065,6 +2088,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         identity: String?,
         generation: Int,
         showCached: Boolean,
+        visible: List<VideoFeed.KindedShelf>,
+        visibleFor: String?,
     ) {
         fun accepts() = videoIdentity.accepts(generation, identity, videoIdentityKey())
 
@@ -2076,13 +2101,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (!accepts()) return
-        val cachedKinds = cached.map { it.kind }.toSet()
+        val baseAtStart = VideoFeed.presentationBase(
+            cached, visible, visibleFor, identity,
+        )
+        val baseKinds = baseAtStart.map { it.kind }.toSet()
 
         // Parts and the shown merge, guarded together: Manipuri
         // progress callbacks and the later shelf fetches publish
         // from different coroutines.
         val lock = Any()
-        var base = cached
+        var base = baseAtStart
         var localKnown = false
         var mostSearched: List<SearchHistoryEntity> = emptyList()
         var recent: List<Song> = emptyList()
@@ -2095,7 +2123,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         var subscriptionsAuthoritativeEmpty = false
         var hindi: List<List<Song>>? = null
         var english: List<List<Song>>? = null
-        var shown: List<VideoFeed.KindedShelf> = emptyList()
 
         fun freshNetworkKindsLocked(): Set<VideoFeed.ShelfKind> = buildSet {
             // Complete Manipuri swaps its cached shelf only when
@@ -2105,8 +2132,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // still stand rather than nothing.
             if ((manipuriComplete &&
                     (manipuriChannelCards > 0 ||
-                        VideoFeed.ShelfKind.MANIPURI !in cachedKinds)) ||
-                (VideoFeed.ShelfKind.MANIPURI !in cachedKinds &&
+                        VideoFeed.ShelfKind.MANIPURI !in baseKinds)) ||
+                (VideoFeed.ShelfKind.MANIPURI !in baseKinds &&
                     manipuriPartialPublishable)
             ) {
                 add(VideoFeed.ShelfKind.MANIPURI)
@@ -2116,62 +2143,83 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (english != null) add(VideoFeed.ShelfKind.ENGLISH)
         }
 
-        // Caller holds [lock]. Returns the merged shelves to show,
-        // or null when this stage must not publish yet (pull-
-        // refresh before any fresh network shelf lands).
-        fun mergedLocked(final: Boolean): List<VideoFeed.KindedShelf>? {
+        // Caller holds [lock]. Fresh shelves in raw form: no
+        // dedupe across shelves here. Display merge dedupes;
+        // cache eligibility must not, or a Recent copy could
+        // permanently evict the public card behind it.
+        fun freshLocked(): List<VideoFeed.KindedShelf> {
+            if (!localKnown) return emptyList()
             val networkKinds = freshNetworkKindsLocked()
-            if (!showCached && !final && networkKinds.isEmpty()) return null
-            val fresh = if (!localKnown) {
-                emptyList()
-            } else {
-                VideoFeed.assembleKinded(
-                    mostSearched = mostSearched,
-                    recent = recent,
-                    manipuriChannels = manipuri,
-                    mostSearchedTitle = videoShelfTitle(VideoFeed.ShelfKind.MOST_SEARCHED),
-                    recentTitle = videoShelfTitle(VideoFeed.ShelfKind.RECENT),
-                    defaultTitle = videoShelfTitle(VideoFeed.ShelfKind.MANIPURI),
-                    subscriptions = subscriptions ?: emptyList(),
-                    subscriptionsTitle = videoShelfTitle(VideoFeed.ShelfKind.SUBSCRIPTIONS),
-                    manipuriExtras = extras ?: emptyList(),
-                    hindiChannels = hindi ?: emptyList(),
-                    hindiTitle = videoShelfTitle(VideoFeed.ShelfKind.HINDI),
-                    englishChannels = english ?: emptyList(),
-                    englishTitle = videoShelfTitle(VideoFeed.ShelfKind.ENGLISH),
-                ).filter { kinded ->
-                    kinded.kind == VideoFeed.ShelfKind.MOST_SEARCHED ||
-                        kinded.kind == VideoFeed.ShelfKind.RECENT ||
-                        kinded.kind in networkKinds
-                }
+            return VideoFeed.assembleKinded(
+                mostSearched = mostSearched,
+                recent = recent,
+                manipuriChannels = manipuri,
+                mostSearchedTitle = videoShelfTitle(VideoFeed.ShelfKind.MOST_SEARCHED),
+                recentTitle = videoShelfTitle(VideoFeed.ShelfKind.RECENT),
+                defaultTitle = videoShelfTitle(VideoFeed.ShelfKind.MANIPURI),
+                subscriptions = subscriptions ?: emptyList(),
+                subscriptionsTitle = videoShelfTitle(VideoFeed.ShelfKind.SUBSCRIPTIONS),
+                manipuriExtras = extras ?: emptyList(),
+                hindiChannels = hindi ?: emptyList(),
+                hindiTitle = videoShelfTitle(VideoFeed.ShelfKind.HINDI),
+                englishChannels = english ?: emptyList(),
+                englishTitle = videoShelfTitle(VideoFeed.ShelfKind.ENGLISH),
+                dedupeAcrossShelves = false,
+            ).filter { kinded ->
+                kinded.kind == VideoFeed.ShelfKind.MOST_SEARCHED ||
+                    kinded.kind == VideoFeed.ShelfKind.RECENT ||
+                    kinded.kind in networkKinds
             }
-            // A successful subscriptions answer with nothing in
-            // it is authoritative (unsubscribed all): the cached
-            // shelf leaves. A failed answer keeps it (above).
-            val effectiveBase = if (subscriptionsAuthoritativeEmpty) {
+        }
+
+        // Caller holds [lock]. A successful subscriptions answer
+        // with nothing in it is authoritative (unsubscribed
+        // all): the retained/cached shelf leaves. A failed
+        // answer keeps it.
+        fun effectiveBaseLocked(): List<VideoFeed.KindedShelf> =
+            if (subscriptionsAuthoritativeEmpty) {
                 base.filter { it.kind != VideoFeed.ShelfKind.SUBSCRIPTIONS }
             } else {
                 base
             }
-            return VideoFeed.mergeKinded(effectiveBase, fresh)
+
+        // Caller holds [lock]. Returns the merged shelves to show,
+        // or null when this stage must not publish yet (pull-
+        // refresh before any fresh network shelf lands; the
+        // visible feed stands meanwhile).
+        fun mergedLocked(final: Boolean): List<VideoFeed.KindedShelf>? {
+            if (!showCached && !final && freshNetworkKindsLocked().isEmpty()) {
+                return null
+            }
+            return VideoFeed.mergeKinded(effectiveBaseLocked(), freshLocked())
         }
 
         fun publish(final: Boolean = false) {
-            val merged = synchronized(lock) {
-                mergedLocked(final)?.also { shown = it }
-            } ?: return
+            val (merged, rawShown) = synchronized(lock) {
+                val merged = mergedLocked(final) ?: return
+                merged to VideoFeed.mergeKindedUndeduped(
+                    effectiveBaseLocked(), freshLocked(),
+                )
+            }
             if (!accepts()) return
+            // Raw presentation state for the next refresh. On a
+            // final error there is no feed to retain.
+            videoShownKinded = if (final && merged.isEmpty()) emptyList() else rawShown
+            videoShownFor = identity
             if (merged.isNotEmpty()) {
                 _video.value = UiState.Success(merged.map { it.shelf })
             } else if (final) {
-                // Nothing at all: no cache, no local shelves, every
-                // network source empty — in practice the connection
-                // failed. Say so (RC must-fix, 27 Dec 2026).
+                // Nothing at all: no retained/cached shelves, no
+                // local shelves, every network source empty — in
+                // practice the connection failed. Say so (RC
+                // must-fix, 27 Dec 2026). A failed refresh with
+                // visible cards never reaches here: they stand.
                 _video.value = UiState.Error(text(R.string.video_connection_failed))
             }
         }
 
-        // 1. Cached public/subscriptions shelves, instantly.
+        // 1. Cached/retained public/subscriptions shelves,
+        // instantly. Pull-refresh publishes nothing yet.
         if (showCached) publish()
 
         // 2. Personal shelves derive only from current local records.
@@ -2185,11 +2233,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             mostSearched = localMostSearched
             recent = localRecent
             localKnown = true
-            base = cached.filter { kinded ->
-                kinded.kind != VideoFeed.ShelfKind.MOST_SEARCHED &&
-                    kinded.kind != VideoFeed.ShelfKind.RECENT &&
-                    (fill || (kinded.kind != VideoFeed.ShelfKind.HINDI &&
-                        kinded.kind != VideoFeed.ShelfKind.ENGLISH))
+            base = baseAtStart.filter { kinded ->
+                fill || (kinded.kind != VideoFeed.ShelfKind.HINDI &&
+                    kinded.kind != VideoFeed.ShelfKind.ENGLISH)
             }
         }
         publish()
@@ -2275,27 +2321,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
         if (!accepts()) return
         publish(final = true)
-        // Write the merged feed back when a fresh network shelf
-        // actually landed; an all-failed refresh otherwise keeps
-        // the older cache (and its timestamp) standing. The one
-        // exception is authoritative-empty subscriptions: always
-        // replace/clear the file, even when the final feed is
-        // empty or personal-only, so the old subscriptions
-        // snapshot cannot resurface on the next cold launch.
-        val (finalShown, freshNetworkLanded, authoritativeEmpty) =
+        // Write the cacheable snapshot back when a fresh network
+        // shelf actually landed; an all-failed refresh otherwise
+        // keeps the older cache (and its timestamp) standing,
+        // while the visible feed above already stood. The
+        // snapshot merges base + fresh without display dedupe
+        // and without history kinds, so clearing Recent later
+        // cannot lose public metadata hidden behind it today.
+        // The one exception to the landed rule is authoritative-
+        // empty subscriptions: always replace/clear the file,
+        // even when the final feed is empty or personal-only, so
+        // the old subscriptions snapshot cannot resurface on the
+        // next cold launch.
+        val (cacheSnapshot, freshNetworkLanded, authoritativeEmpty) =
             synchronized(lock) {
-                val freshKinds = freshNetworkKindsLocked()
+                val networkKinds = freshNetworkKindsLocked()
+                val freshCacheable = freshLocked().filter {
+                    it.kind in networkKinds
+                }
                 Triple(
-                    shown,
-                    freshKinds.any { kind -> shown.any { it.kind == kind } },
+                    VideoFeed.cacheSnapshot(
+                        baseAtStart,
+                        freshCacheable,
+                        removeSubscriptions = subscriptionsAuthoritativeEmpty,
+                    ),
+                    freshCacheable.isNotEmpty(),
                     subscriptionsAuthoritativeEmpty,
                 )
             }
-        if (((freshNetworkLanded && finalShown.isNotEmpty()) ||
+        if (((freshNetworkLanded && cacheSnapshot.isNotEmpty()) ||
                 authoritativeEmpty) && accepts()
         ) {
             withContext(Dispatchers.IO) {
-                VideoFeedCache.save(getApplication<Application>(), identity, finalShown)
+                VideoFeedCache.save(getApplication<Application>(), identity, cacheSnapshot)
             }
         }
     }

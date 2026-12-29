@@ -66,9 +66,18 @@ main `e26e2b28`).
    the uploads gate; with no cached Manipuri shelf it publishes
    progressively as channels land), and
    subscriptions/Hindi/English/extras swap their cached shelf
-   only once complete — a failed source keeps its cached shelf,
-   so quiet refresh never blanks the screen. Pull-refresh never
-   regresses to the cache. The subscriptions shelf is
+   only once complete — a failed source keeps its shelf, so
+   quiet refresh never blanks the screen. Pull-refresh retains
+   the visible public/same-identity subscriptions shelves as
+   its base (visible wins over older disk state; history
+   shelves are re-derived locally, never retained), so a
+   failed refresh with good cards on screen finishes with
+   those cards standing even if the cache file is absent.
+   Display dedupe is separate from cache metadata: shelves
+   are persisted without deduping across kinds, so a public
+   card hidden behind a Recent/subscriptions copy remains in
+   its own shelf when that copy clears or leaves. The
+   subscriptions shelf is
    identity-guarded in the cache: only a SHA-256 hash of the
    caching identity is stored, and the shelf stands only for that
    exact identity — never a previous listener's after a switch or
@@ -76,8 +85,8 @@ main `e26e2b28`).
    answer always rewrites or clears the cache file, even when
    the replacement feed is empty or personal-only, so the old
    snapshot cannot return. Only a feed with nothing at all (no
-   cache, no local, every network source empty) is the
-   connection error.
+   retained/cached shelves, no local, every network source
+   empty) is the connection error.
 6. **Default shelves are channel-seeded, official channels only**
    (Bani, 25–26 Dec 2026; search-seeded defaults rejected — unofficial
    and spam uploads). Each shelf merges its channels' uploads

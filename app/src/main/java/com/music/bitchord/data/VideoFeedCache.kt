@@ -16,6 +16,12 @@ import java.security.MessageDigest
  * and subscriptions shelves stand instantly from disk and refresh
  * quietly behind it, shelves swapping in as each fresh one lands.
  *
+ * Metadata guard: shelves are stored without deduping across
+ * kinds. Display dedupe is separate, so a public card hidden
+ * behind a Recent or subscriptions copy remains in its own
+ * shelf when that copy clears or leaves; only repeats inside
+ * one shelf collapse.
+ *
  * Privacy guard: most-searched and listen-again shelves are
  * derived from search/listening history, so they are never
  * persisted here and are discarded when an older cache file is
@@ -150,7 +156,7 @@ object VideoFeedCache {
                         viewCountText = item.viewCountText?.take(MAX_STAT_CHARS),
                         publishedText = item.publishedText?.take(MAX_STAT_CHARS),
                     )
-                }.take(MAX_ITEMS_PER_SHELF)
+                }.distinctBy { it.videoId }.take(MAX_ITEMS_PER_SHELF)
                 if (items.isEmpty()) null
                 else CachedShelf(kinded.kind.name, items)
             }
@@ -201,7 +207,6 @@ object VideoFeedCache {
         val subscriptionsVisible = identity != null &&
             feed.identityHash != null &&
             feed.identityHash == identityHash(identity)
-        val seen = HashSet<String>()
         val out = mutableListOf<VideoFeed.KindedShelf>()
         for ((kind, shelf) in retained.sortedBy { it.first.ordinal }) {
             if (kind == VideoFeed.ShelfKind.SUBSCRIPTIONS && !subscriptionsVisible) {
@@ -210,6 +215,11 @@ object VideoFeedCache {
             if (shelf.items.isEmpty() || shelf.items.size > MAX_ITEMS_PER_SHELF) {
                 return emptyList()
             }
+            // Dedupe inside this shelf only. The same upload may
+            // legitimately stand in another kind's shelf; display
+            // merge decides which copy shows today without
+            // destroying the other shelf's metadata.
+            val seen = HashSet<String>()
             val items = shelf.items.mapNotNull { item ->
                 if (!isCacheableId(item.videoId) ||
                     item.title.isBlank() || item.title.length > MAX_TEXT_CHARS ||

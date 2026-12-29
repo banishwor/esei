@@ -86,6 +86,32 @@ class VideoFeedTest {
     }
 
     @Test
+    fun rawAssemblyKeepsPublicCardBehindRecentForCache() {
+        // Display assembly dedupes Recent A over public A; raw
+        // assembly keeps both so cache eligibility is decided
+        // separately from transient history.
+        val raw = VideoFeed.assembleKinded(
+            mostSearched = emptyList(),
+            recent = listOf(song("a")),
+            manipuriChannels = listOf(listOf(song("a"), song("b"))),
+            mostSearchedTitle = "Most searched",
+            recentTitle = "Listen again",
+            defaultTitle = "Manipuri songs",
+            dedupeAcrossShelves = false,
+        )
+        assertEquals(
+            listOf("a"),
+            raw.first { it.kind == VideoFeed.ShelfKind.RECENT }
+                .shelf.items.map { it.videoId },
+        )
+        assertEquals(
+            listOf("a", "b"),
+            raw.first { it.kind == VideoFeed.ShelfKind.MANIPURI }
+                .shelf.items.map { it.videoId },
+        )
+    }
+
+    @Test
     fun mostSearchedKeepsOnlyTracksWithRealVideos() {
         val shelves = assemble(
             mostSearched = listOf(

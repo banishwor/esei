@@ -319,7 +319,16 @@ object VideoFeed {
         englishTitle,
     ).map { it.shelf }
 
-    /** [assemble] with each shelf's source kind kept. */
+    /**
+     * [assemble] with each shelf's source kind kept.
+     *
+     * Display assembly dedupes across shelves by default, so a
+     * personal copy wins. The progressive feed asks for the raw
+     * shelves instead and dedupes only at display merge: public
+     * metadata eligibility for the disk cache must not depend on
+     * transient history shelves, or clearing Recent could lose a
+     * public card that was merely hidden behind the Recent copy.
+     */
     fun assembleKinded(
         mostSearched: List<SearchHistoryEntity>,
         recent: List<Song>,
@@ -334,6 +343,7 @@ object VideoFeed {
         hindiTitle: String = "",
         englishChannels: List<List<Song>> = emptyList(),
         englishTitle: String = "",
+        dedupeAcrossShelves: Boolean = true,
     ): List<KindedShelf> {
         // Fill-only: Hindi/English stand only while the personal
         // shelves are thin. Manipuri stands regardless, first
@@ -364,7 +374,7 @@ object VideoFeed {
             else shelf(englishTitle, channelSeededSongs(englishChannels), DEFAULT_LIMIT)
                 ?.let { KindedShelf(ShelfKind.ENGLISH, it) },
         )
-        return dedupeKinded(shelves)
+        return if (dedupeAcrossShelves) dedupeKinded(shelves) else shelves
     }
 
     /**
@@ -379,15 +389,83 @@ object VideoFeed {
     fun mergeKinded(
         base: List<KindedShelf>,
         fresh: List<KindedShelf>,
+    ): List<KindedShelf> = dedupeKinded(mergeKindedUndeduped(base, fresh))
+
+    /**
+     * Same-kind replacement in canonical order, without deduping
+     * across shelves. This is the metadata/presentation form:
+     * display dedupe is applied separately by [mergeKinded], so
+     * a card hidden behind a personal or subscriptions copy is
+     * still present if that copy later clears or leaves.
+     */
+    fun mergeKindedUndeduped(
+        base: List<KindedShelf>,
+        fresh: List<KindedShelf>,
     ): List<KindedShelf> {
         val byKind = LinkedHashMap<ShelfKind, HomeShelf>()
         base.forEach { byKind[it.kind] = it.shelf }
         fresh.forEach { byKind[it.kind] = it.shelf }
-        return dedupeKinded(
-            ShelfKind.entries.mapNotNull { kind ->
-                byKind[kind]?.let { KindedShelf(kind, it) }
-            },
-        )
+        return ShelfKind.entries.mapNotNull { kind ->
+            byKind[kind]?.let { KindedShelf(kind, it) }
+        }
+    }
+
+    /**
+     * The public/subscriptions part of the feed presently on
+     * screen that may stand as a refresh base for [identity].
+     * History-derived shelves never carry over — they are
+     * re-derived from current local records, so cleared history
+     * stays cleared — and subscriptions carry only for the exact
+     * identity they were shown to. Public shelves may stand for
+     * anyone. This is what keeps a failed pull-refresh from
+     * blanking good visible cards when the disk cache is absent
+     * or older than the screen.
+     */
+    fun retainedVisible(
+        visible: List<KindedShelf>,
+        visibleIdentity: String?,
+        identity: String?,
+    ): List<KindedShelf> = visible.filter { kinded ->
+        when (kinded.kind) {
+            ShelfKind.MOST_SEARCHED, ShelfKind.RECENT -> false
+            ShelfKind.SUBSCRIPTIONS ->
+                visibleIdentity != null && visibleIdentity == identity
+            ShelfKind.MANIPURI, ShelfKind.HINDI, ShelfKind.ENGLISH -> true
+        }
+    }
+
+    /**
+     * Base shelves for a fetch: disk cache underneath, retained
+     * visible shelves winning same-kind replacement. A refresh
+     * therefore never regresses to older disk state, and a feed
+     * already on screen survives an absent/evicted cache file.
+     */
+    fun presentationBase(
+        cached: List<KindedShelf>,
+        visible: List<KindedShelf>,
+        visibleIdentity: String?,
+        identity: String?,
+    ): List<KindedShelf> = mergeKindedUndeduped(
+        cached.filter {
+            it.kind != ShelfKind.MOST_SEARCHED && it.kind != ShelfKind.RECENT
+        },
+        retainedVisible(visible, visibleIdentity, identity),
+    )
+
+    /**
+     * The snapshot eligible for the disk cache: cacheable kinds
+     * only, same-kind fresh replacement, and no dedupe against
+     * history-derived (or any other) shelves. Display dedupe
+     * must never decide which public metadata survives.
+     */
+    fun cacheSnapshot(
+        base: List<KindedShelf>,
+        fresh: List<KindedShelf>,
+        removeSubscriptions: Boolean = false,
+    ): List<KindedShelf> = mergeKindedUndeduped(base, fresh).filter { kinded ->
+        kinded.kind != ShelfKind.MOST_SEARCHED &&
+            kinded.kind != ShelfKind.RECENT &&
+            !(removeSubscriptions && kinded.kind == ShelfKind.SUBSCRIPTIONS)
     }
 
     /**
