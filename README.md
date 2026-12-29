@@ -34,33 +34,45 @@
 
 <h1><a id="screenshots"></a>Screenshots</h1>
 
-<img src="Banner.png" alt="Esei — Home, word-synced lyrics and encrypted Downloads" width="100%" />
+<img src="Banner.png" alt="Esei — Home, word-synced lyrics and Downloads" width="100%" />
 
 </div>
 
 <h1><a id="features"></a>Features</h1>
 
+### What Esei adds on top of BitChord
+
+Esei is built on BitChord (see [License](#license) below). On top of it, Esei adds:
+
+- **A Video tab** (off by default) with a Manipuri-first video feed, plain YouTube video search, Listen only and picture-in-picture.
+- **Official-channel shelves** — Manipuri first, then Hindi, then English — in the Video feed.
+- **Next-song caching**, so the next song in your queue is prepared ahead.
+- **Downloads that look after themselves** — auto-save when you really listen, a storage cap you choose, and an offline launch that goes straight to your downloads.
+- **Playlists without an account**, kept on your phone.
+- **An update checker** that looks at this repo's releases.
+- The app is **rebranded as Esei** throughout.
+
 ### Manipuri first
 
-- **Home shelves in your language order** — Manipuri channels first, then Hindi, then English. The shelves come from a built-in list of official channels, so what you see is the real channel, not a copy.
-- **Radio** is one tap away from the Explore page.
+- **Video shelves in your language order** — in the Video feed, Manipuri channels first, then Hindi, then English. The shelves come from a list of official channels built into Esei, so what you see is the real channel, not a copy. That list is checked for updates once a day, so new official channels can appear without an app update. Home keeps its YouTube Music shelves.
+- **Radio** — with the Video tab on, Radio is one tap away from the Explore page. With Video off (the classic layout), Radio keeps its own tab.
 - **Playlists without an account** — make, edit and keep your own playlists on your phone. Signing in is optional, only if you want your YouTube Music library and personal picks.
 
 ### Video tab (off by default)
 
 - Video is **off when you first install Esei**, and stays off until you turn it on. A short guide shows you where the switch is; you can skip it and nothing changes.
 - When it is on, the bottom bar is **Home · Explore · Video · Library · Search**.
-- The Video feed shows Manipuri videos first, from the same official channels.
-- **Search in Video searches all of plain YouTube**, not only music. Search everywhere else searches YouTube Music.
+- The Video feed shows Manipuri videos first, from those official channels, then Hindi, then English.
+- **Search in Video searches plain YouTube videos**, not only music, and shows longer videos only — very short clips and live-style results are left out. Search everywhere else searches YouTube Music.
 - On the watch page you can switch to **Listen only** — the video stops and only the sound keeps playing — or use **picture-in-picture (PiP)** to keep watching in a small window while you use other apps.
 - Watching a video never downloads it by itself. If you want to keep a song, download it yourself; downloads are audio only.
 
 ### Downloads that look after themselves
 
-- **Encrypted downloads** — saved songs are locked inside Esei. Other apps cannot open them, and there are no plain music files left on your phone.
-- **Auto-save at half a song** — if you really listen to half of a song, Esei saves it for offline by itself. Just skipping past, or caching the next song (below), does not count as listening.
+- **Downloads kept inside Esei** — most saved songs are locked inside Esei, so other apps cannot open them, and no plain music files are left in your shared storage. A few offline saves are kept unencrypted, but only inside Esei's private app folder, where other apps cannot normally see them.
+- **Auto-save at half a song** — if you really listen to half of a song, Esei saves it for offline by itself. Just skipping past, or caching the next song (below), does not count as listening. Songs longer than 15 minutes are not auto-saved.
 - **A storage cap you choose** — pick 1, 2, 3, 4 or 5 GB in Settings. When the cap fills, your least-listened saves are removed first. Liked songs, saves under 7 days old, and the song playing now are always kept.
-- **Next-song caching** — while a song plays, Esei quietly loads the next song in your queue, so it starts at once with no waiting, even on mobile data. Only one song ahead is loaded.
+- **Next-song caching** — while a song plays, Esei quietly prepares the next song in your queue ahead of time, so it can start sooner with less waiting, even on mobile data. Only one song ahead is prepared, and there are size limits, so a very long next song may not be fully ready.
 - **Offline launch** — open Esei with no connection and it goes straight to your downloaded songs.
 - Downloads work on Wi-Fi and mobile data, and you can cancel a download while it is running.
 
@@ -87,7 +99,7 @@
 - **Spotify integration** — play your Spotify playlists and Liked Songs.
 - **Scrobbling** to Last.fm and ListenBrainz.
 - **Pluggable sources** and **proxy support** (HTTP and SOCKS5). [Proxy details](docs/PROXY.md).
-- **Encrypted backup** of your Esei data.
+- **Backup and restore** of your Esei data.
 - **Update checker** — Esei checks this repo's releases and tells you when a new version is ready.
 
 ---
